@@ -15,11 +15,8 @@ from lrdbench.estimators.data_driven import (
 )
 from lrdbench.registries import ContaminationRegistry, GeneratorRegistry
 from lrdbench.schema import BenchmarkManifest, EstimatorSpec, SeriesRecord
-
-
-def _stable_seed(global_seed: int, *parts: object) -> int:
-    h = hashlib.sha256(repr(parts).encode("utf-8")).digest()
-    return int.from_bytes(h[:4], "big") % (2**31 - 1)
+from lrdbench.seeding import SEED_DERIVATION_VERSION, canonical_parameter_items
+from lrdbench.seeding import derive_seed as _stable_seed
 
 
 def _expand_generator_grid(source: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], int]]:
@@ -63,14 +60,14 @@ def _expand_contamination_grid(
 
 
 def _record_id(manifest_id: str, family: str, params: Mapping[str, Any], rep: int) -> str:
-    key = f"ml_train|{manifest_id}|{family}|{sorted(params.items())}|{rep}"
+    key = f"ml_train|{manifest_id}|{family}|{canonical_parameter_items(params)}|{rep}"
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
 
 
 def _contam_record_id(
     manifest_id: str, clean_id: str, op_name: str, op_params: Mapping[str, Any]
 ) -> str:
-    key = f"ml_train|{manifest_id}|{clean_id}|{op_name}|{sorted(op_params.items())}"
+    key = f"ml_train|{manifest_id}|{clean_id}|{op_name}|{canonical_parameter_items(op_params)}"
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
 
 
@@ -193,6 +190,7 @@ def prepare_data_driven_estimators(
     manifest_summary = {
         "run_id": run_id,
         "manifest_id": manifest.manifest_id,
+        "seed_derivation_version": SEED_DERIVATION_VERSION,
         "target_estimand": str(spec.get("target_estimand", "hurst_scaling_proxy")),
         "n_training_records": len(records),
         "models": {

@@ -33,6 +33,7 @@ def build_contaminated_series(
     op_family: str,
     op_params: Mapping[str, Any],
     op_version: str,
+    seed: int | None = None,
 ) -> SeriesRecord:
     severity = contamination_severity_label(op_name, op_params)
     trans = TransformationRecord(
@@ -62,7 +63,7 @@ def build_contaminated_series(
         source_version=op_version,
         software_version=None,
         git_commit=None,
-        seed=None,
+        seed=seed,
     )
     return replace(
         record,

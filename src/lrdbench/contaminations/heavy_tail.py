@@ -52,4 +52,5 @@ class HeavyTailNoiseContamination(BaseContamination):
             op_family=self.family,
             op_params=params,
             op_version=self.version,
+            seed=seed,
         )

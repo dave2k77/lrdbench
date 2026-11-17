@@ -36,6 +36,7 @@ def build_preprocessed_series(
     op_params: Mapping[str, Any],
     op_version: str,
     correction_target: str,
+    seed: int | None = None,
 ) -> SeriesRecord:
     severity = preprocessing_severity_label(op_name, op_params)
     trans = TransformationRecord(
@@ -67,7 +68,7 @@ def build_preprocessed_series(
         source_version=op_version,
         software_version=None,
         git_commit=None,
-        seed=None,
+        seed=seed,
     )
     return replace(
         record,

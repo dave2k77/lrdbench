@@ -38,30 +38,26 @@ from lrdbench.schema import (
     ReportSpec,
     SeriesRecord,
 )
-
-
-def _stable_seed(global_seed: int, *parts: object) -> int:
-    # Version 2 includes the user-specified seed; v1 accidentally ignored it.
-    h = hashlib.sha256(repr((global_seed, *parts)).encode("utf-8")).digest()
-    return int.from_bytes(h[:4], "big") % (2**31 - 1)
+from lrdbench.seeding import canonical_parameter_items
+from lrdbench.seeding import derive_seed as _stable_seed
 
 
 def _record_id(manifest_id: str, family: str, params: dict[str, Any], rep: int) -> str:
-    key = f"{manifest_id}|{family}|{sorted(params.items())}|{rep}"
+    key = f"{manifest_id}|{family}|{canonical_parameter_items(params)}|{rep}"
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
 
 
 def _contam_record_id(
     manifest_id: str, clean_id: str, op_name: str, op_params: dict[str, Any]
 ) -> str:
-    key = f"{manifest_id}|{clean_id}|{op_name}|{sorted(op_params.items())}"
+    key = f"{manifest_id}|{clean_id}|{op_name}|{canonical_parameter_items(op_params)}"
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
 
 
 def _preproc_record_id(
     manifest_id: str, raw_id: str, op_name: str, op_params: dict[str, Any]
 ) -> str:
-    key = f"{manifest_id}|{raw_id}|preproc|{op_name}|{sorted(op_params.items())}"
+    key = f"{manifest_id}|{raw_id}|preproc|{op_name}|{canonical_parameter_items(op_params)}"
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
 
 

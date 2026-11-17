@@ -11,11 +11,7 @@ import pandas as pd
 
 from lrdbench.enums import SourceType
 from lrdbench.schema import BenchmarkManifest, ProvenanceRecord, SeriesRecord
-
-
-def _stable_series_seed(global_seed: int, *parts: object) -> int:
-    h = hashlib.sha256(repr(parts).encode("utf-8")).digest()
-    return int.from_bytes(h[:4], "big") % (2**31 - 1)
+from lrdbench.seeding import derive_seed as _stable_series_seed
 
 
 def _resolve_path(base_dir: Path, p: str) -> Path:

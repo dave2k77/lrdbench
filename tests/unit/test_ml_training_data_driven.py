@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import types
 from pathlib import Path
@@ -392,6 +393,7 @@ def test_prepare_data_driven_estimators_materializes_training_and_updates_specs(
     summary_path = Path(params["_ml_training_summary_path"])
     assert summary_path.exists()
     assert "MLRandomForest" in summary_path.read_text(encoding="utf-8")
+    assert json.loads(summary_path.read_text(encoding="utf-8")).get("seed_derivation_version") == 3
 
 
 def test_prepare_data_driven_estimators_is_noop_when_training_disabled() -> None:

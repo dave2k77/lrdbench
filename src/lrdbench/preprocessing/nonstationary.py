@@ -96,6 +96,7 @@ class RollingZScorePreprocessing(BasePreprocessing):
             op_params=params,
             op_version=self.version,
             correction_target="local_mean_variance",
+            seed=seed,
         )
 
 
@@ -147,6 +148,7 @@ class PolynomialDetrendPreprocessing(BasePreprocessing):
             op_params=params,
             op_version=self.version,
             correction_target="trend",
+            seed=seed,
         )
 
 
@@ -194,6 +196,7 @@ class OracleGainPreprocessing(BasePreprocessing):
             op_params=params,
             op_version=self.version,
             correction_target="gain",
+            seed=seed,
         )
 
 
@@ -239,6 +242,7 @@ class OracleDriftPreprocessing(BasePreprocessing):
             op_params=params,
             op_version=self.version,
             correction_target="drift",
+            seed=seed,
         )
 
 
@@ -296,4 +300,5 @@ class OracleStateZScorePreprocessing(BasePreprocessing):
             op_params=params,
             op_version=self.version,
             correction_target="state",
+            seed=seed,
         )

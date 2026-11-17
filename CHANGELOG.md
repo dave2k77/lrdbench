@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Canonical seed policy 3
+- Share versioned, type-tagged canonical seed derivation across synthetic, stress,
+  preprocessing, ML-training-data and observational paths. Include the global seed
+  in all paths; mapping insertion order no longer changes the derived stream.
+- Canonicalize nested parameter mappings in record/descendant identities so parent
+  IDs cannot reintroduce order dependence. Preserve the existing flat-parameter ID format.
+- Record `seed_derivation_version` in report environments and ML training summaries.
+- Preserve the assigned seed in contamination/preprocessing provenance so downstream
+  bootstrap and cache identity do not fall back to an unrelated default seed.
+  This deliberately changes generated/resampling streams; keep old outputs and
+  reproduce them with their original producer, not by relabelling old checkpoints.
+- Required files and CSV columns are unchanged; the output contract remains `1.1.0`.
+
 ## 2.0.0 — 2026-09-09
 
 This major release changes numerical behavior and rejects some formerly accepted estimator

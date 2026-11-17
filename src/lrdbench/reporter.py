@@ -24,6 +24,7 @@ from lrdbench.schema import (
     ReportBundle,
     ReportSpec,
 )
+from lrdbench.seeding import SEED_DERIVATION_VERSION
 
 
 def _created_at() -> str:
@@ -294,6 +295,7 @@ def _environment_snapshot(manifest: BenchmarkManifest, run_id: str) -> dict[str,
             "pandas": _package_version("pandas"),
         },
         "seed_policy": dict(manifest.seed_spec),
+        "seed_derivation_version": SEED_DERIVATION_VERSION,
         "execution": dict(manifest.execution_spec),
         "uncertainty": dict(manifest.uncertainty_spec),
     }

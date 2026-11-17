@@ -399,6 +399,7 @@ def test_reporter_exports_audit_tables(tmp_path: Path) -> None:
 
     env = json.loads((run_dir / "manifest" / "environment.json").read_text(encoding="utf-8"))
     assert env["seed_policy"] == {"global_seed": 123}
+    assert env.get("seed_derivation_version") == 3
     assert "python_version" in env
 
     artefact_rows = pd.read_csv(run_dir / "artefacts" / "artefact_index.csv")

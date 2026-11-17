@@ -3,6 +3,35 @@
 This page records public-surface changes that matter when reproducing or comparing benchmark
 outputs across public releases.
 
+## Unreleased — seed policy 3
+
+The public runner, ML training-record materializer and observational loader now use
+the same canonical seed policy. Nested mapping-key order is ignored; the global seed,
+scalar types, sequence types/order and caller namespace participate in the hash.
+The previous ML/observational helpers ignored the supplied global seed. Those paths
+now honor it, including downstream resampling that uses record provenance seeds.
+
+Built-in contamination and preprocessing operators also retain their assigned seed in
+child provenance instead of replacing it with `None`. Their signal transforms are unchanged
+for the same inputs/operator seed, but downstream bootstrap streams and cache keys can change.
+
+All derived streams may change, even when the manifest's numeric global seed is unchanged.
+Use a new run/checkpoint and keep old producer code, manifests, results and environments.
+Do not refresh the hashes in a pre-repair checkpoint to make it appear compatible.
+The exact encoding and pinned reference vector are in [reproducibility](reproducibility.md#seed-policy-3-unreleased).
+
+Flat-parameter record IDs keep their existing format and values. Nested parameter mappings
+are now recursively ordered before ID hashing; their IDs may change. This prevents nested
+mapping order from propagating through parent IDs into descendant seed namespaces.
+Lists/tuples remain ordered, and manifest IDs and observational path/index components still
+matter. This is not a promise of identical report row order or cross-platform floating-point bytes.
+
+Report environments and training summaries add `seed_derivation_version: 3` as runtime
+metadata, not a manifest selector. Its absence means the policy was not recorded; use the
+original producer rather than assuming a version. No required files or CSV columns change,
+so the public output contract remains `1.1.0`. This is an unreleased source change, not a
+published package release or a new scientific result.
+
 ## 2.0.0
 
 Release `2.0.0` includes the September 2026 benchmark repairs and additional estimands and

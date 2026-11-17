@@ -24,13 +24,50 @@ paths under `configs/suites/` work as well.
 ## Seeds
 
 The manifest `seeds.global_seed` controls synthetic record generation and benchmark-level
-uncertainty defaults. Synthetic records derive stable per-record seeds from the global seed and record identity.
-The observational loader currently derives its record seeds from record identity without using
-the supplied global seed; changing `global_seed` alone therefore does not change those record
-seeds. Record this limitation when comparing resampling behavior on observational inputs.
+uncertainty defaults. Synthetic, stress, correction, training-data and observational records
+now derive their provenance seeds using the shared policy below. The former ML-training and
+observational helpers ignored the global seed; that limitation is fixed in the unreleased policy 3.
+Changing an observational seed does not change the loaded observations, but can change downstream
+bootstrap/resampling streams. Model-initialization parameters are a separate configuration.
+Contamination and preprocessing records retain the assigned operator seed for downstream
+resampling and cache identity; a caller-supplied `None` remains explicitly unseeded.
 
 When a manifest includes an `uncertainty.seed`, benchmark-level bootstrap intervals use that value.
 Otherwise they default to `seeds.global_seed`.
+
+### Seed policy 3 (unreleased)
+
+`lrdbench.seeding.derive_seed` hashes the compact UTF-8 JSON frame
+`["lrdbench-seed", 3, token((global_seed, *parts))]` with SHA-256, interprets the first four
+digest bytes as an unsigned big-endian integer, and reduces modulo `2**31 - 1`.
+JSON uses `ensure_ascii=True`, separators `(",", ":")` and no nonfinite values.
+
+The recursive `token` encoding is:
+
+- `None`: `["null"]`; Boolean: `["bool", value]`;
+- integer: `["int", decimal_string]`; finite float: `["float", value.hex()]`;
+- string: `["str", value]`;
+- list/tuple: `["list", tokens]` / `["tuple", tokens]`, in original sequence order;
+- mapping: `["map", [[key, token(value)], ...]]`, sorted by string key at every depth.
+
+The global seed must be a Python integer, not a Boolean or coercible string/float. Supported
+leaf values are Python `None`, `bool`, `int`, finite `float` and `str`; unsupported objects and
+non-string mapping keys raise instead of falling back to a potentially unstable `repr`.
+Containers must be acyclic. Mapping order is irrelevant, but numeric types, list versus tuple,
+sequence order, caller namespaces, manifest IDs and observational path/index components remain
+significant. This controls record-level streams, not every report's row order or timestamps.
+
+Pinned example: `derive_seed(17, "suite", {"n": 128, "H": 0.7})` is `1986048962`.
+The independently encoded frame has SHA-256
+`7660b3c2ceeb258c3c2e60a2e7db313fe16e113e8f2e0d74114536ce17ceec33`.
+These finite-range hashes are not collision-free IDs or proof of statistical independence;
+check actual seed allocation when qualifying a large experiment.
+
+Record/descendant IDs retain the old flat-parameter format, but recursively order nested
+mapping values so parent IDs do not reintroduce key-order sensitivity into descendant seeds.
+Existing saved IDs and frozen producers are not rewritten. Policy 3 deliberately changes
+streams; retain the original producer for earlier results. The recorded policy number is
+runtime metadata, not a way to select or emulate a legacy implementation through YAML.
 
 ## Caches
 
@@ -55,7 +92,8 @@ Each report writes `manifest/environment.json` with:
 - Python executable and version;
 - platform metadata;
 - selected package versions;
-- seed, execution, and uncertainty settings.
+- seed, execution, and uncertainty settings;
+- the runtime `seed_derivation_version` (also recorded in ML training summaries).
 
 Keep this file with generated reports when comparing runs.
 

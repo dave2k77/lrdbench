@@ -50,6 +50,7 @@ class LevelShiftContamination(BaseContamination):
             op_family=self.family,
             op_params=params,
             op_version=self.version,
+            seed=seed,
         )
 
 
@@ -102,4 +103,5 @@ class StepChangeContamination(LevelShiftContamination):
             op_family=self.family,
             op_params={**params, "position": position},
             op_version=self.version,
+            seed=seed,
         )
