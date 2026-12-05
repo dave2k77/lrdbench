@@ -943,7 +943,7 @@ class SimpleHtmlCsvReporter(BaseReporter):
             f"<tr><td>{html.escape(m.estimator_name)}</td>"
             f"<td>{html.escape(m.metric_name)}</td>"
             f"<td>{html.escape(str(m.metadata.get('nominal', '')))}</td>"
-            f"<td>{'NA' if m.value is None else float(m.value):.6g}</td></tr>"
+            f"<td>{html.escape(_fmt_cell(None if m.value is None else float(m.value)))}</td></tr>"
             for m in unc
         )
         unc_table = (

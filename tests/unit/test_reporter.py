@@ -578,3 +578,52 @@ def test_reporter_writes_opt_in_publication_figures(tmp_path: Path) -> None:
         "false_positive_lrd.png",
     }.issubset(figure_names)
     assert all(Path(p).is_file() for p in bundle.figure_paths)
+
+
+def test_reporter_handles_none_uncertainty_value_in_html(tmp_path: Path) -> None:
+    manifest = BenchmarkManifest(
+        manifest_id="report_none_uncertainty",
+        name="report none uncertainty",
+        mode=BenchmarkMode.GROUND_TRUTH,
+        source_spec={"type": "generator_grid"},
+    )
+    metrics = MetricBundle(
+        per_series=(),
+        aggregate=(
+            MetricValue(
+                run_id="run_none_unc",
+                record_id=None,
+                estimator_name="ACFDecay",
+                metric_name="coverage",
+                value=None,
+                stratum={"process_family": "fGn"},
+                metadata={"nominal": 0.95},
+            ),
+            MetricValue(
+                run_id="run_none_unc",
+                record_id=None,
+                estimator_name="DFA",
+                metric_name="coverage",
+                value=0.925,
+                stratum={"process_family": "fGn"},
+                metadata={"nominal": 0.95},
+            ),
+        ),
+    )
+    report_spec = ReportSpec(
+        formats=("html", "csv"),
+        leaderboards=(),
+        export_root=str(tmp_path / "reports"),
+    )
+
+    bundle = SimpleHtmlCsvReporter().build(
+        manifest,
+        metrics,
+        (),
+        report_spec=report_spec,
+        run_id="run_none_unc",
+    )
+
+    html_text = Path(bundle.html_report_path or "").read_text(encoding="utf-8")
+    assert "<td>NA</td>" in html_text
+    assert "<td>0.925</td>" in html_text
