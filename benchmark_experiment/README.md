@@ -1,15 +1,45 @@
-# Neural Classical Estimator Benchmark
+# Classical-estimator benchmark
 
-This directory documents the neural-data-oriented benchmark of classical
-long-range dependence estimators in `lrdbench`.
+## Current evidence — audited confirmation
 
-The purpose of the experiment is to test how classical Hurst/LRD estimators
-behave on data that are deliberately close to neural time-series analysis
-conditions: finite sample lengths, weak-to-strong long memory, trends, level
-shifts, outliers, and heavy-tailed noise. The benchmark is designed to make the
-failure modes visible against known synthetic ground truth.
+Current sources are the [confirmation guide](../docs/confirmation_benchmark.md),
+[verified findings](remediation/confirmation-results.md), and
+[canonical audited exports](remediation/confirmation_audit/results/).
+The experiment was independently audited on 7 September 2026. Its run identity is
+`43d0a7f75c8afab6d32ab6fd1f2ff8db49cca59e36971e2b74404173f4cbfcf2`.
 
-## Contents
+The [frozen design](remediation/protocol-v1/) separates clean accuracy,
+latent-clean recovery under contamination and clean interval coverage.
+Public-suite defaults and pre-repair outputs are not interchangeable with these
+results, and the experiment does not establish a universal ranking.
+
+The newer Linux smoke runs verify software operation only; they are not a new
+scientific benchmark. The `CORRECTED` name on a loose table export is not evidence
+of a later validated experiment. Run identities and audit provenance establish
+which results are current, not directory modification times or names.
+
+## Separate experiment — nonstationary LRD
+
+The [nonstationarity experiment home](neural_nonstationarity/README.md) links its
+existing configurations, implementation and historical sources. Its
+[run index](neural_nonstationarity/runs.csv) distinguishes retained ML outputs
+from recovery-only classical/correction runs; all entries are historical
+pre-repair results, not a new validated study. The
+[editable qualification plan](neural_nonstationarity/protocol.tex) records the
+gates before a separately versioned experiment. This organisation does not
+change the frozen confirmation or move existing configurations and results.
+
+## Historical workstation campaign — not current evidence
+
+Everything below describes the older May–July campaign produced before the
+classical-estimator repairs. Its rankings, saturation account, uncertainty and
+EEG-validation interpretations are not current confirmation findings.
+The protected compact tables remain only as audit/history inputs. Local obsolete
+report/cache cleanup is recorded in the workspace's
+`archive/benchmarking/classical-cleanup-2026-11-16/DELETION_MANIFEST.json`;
+the pre-sync checkout is recovery material, not another current result source.
+
+### Historical contents
 
 - `neural_classical_estimator_benchmark_spec.md`: full benchmark design and
   supervisory-committee-facing specification.
@@ -34,7 +64,7 @@ Full row-level outputs are intentionally not tracked in git because several
 report tables are hundreds of MB. Publish those as release/archive artifacts and
 link them from the result page.
 
-## Completed Runs
+### Historical completed runs
 
 | Run | Mode | Run ID | Manifest |
 | --- | --- | --- | --- |
@@ -51,25 +81,18 @@ summaries. The OpenNeuro pilot evaluates 16 truth-free records from four
 subjects and four EEG channels in the CC0 `ds002691` internal-attention dataset,
 using 10-second windows and 192 estimator fits.
 
-## Headline Findings
+### Superseded findings
 
-- The classical estimators usually return finite estimates; the main failure is
-  interpretive rather than a hard runtime failure.
-- DFA variants are the strongest performers in this run, but their uncertainty
-  intervals still degrade under contamination.
-- Polynomial trend is the most damaging stressor, producing the largest mean
-  estimate drift and coverage collapse.
-- Moment and variance estimators are especially sensitive to trend and
-  heavy-tailed/outlier contamination.
-- Higuchi and GHE show apparent numerical stability in some settings, but that
-  stability reflects saturation or flat-slope behavior rather than reliable
-  recovery of the ground truth.
-- Nominal confidence intervals can become badly miscalibrated under neural-like
-  contamination even when the point estimate looks plausible.
+The old headline claims have been removed from this entry point. Their
+disposition is documented in the
+[claim-replacement ledger](remediation/confirmation_audit/results/draft_claim_ledger.csv).
+The original version of this README is preserved with the cleanup record.
 
-## Reproducing The Public Tables
+### Historical public-table export command
 
-From the repository root, after generating the two report directories:
+The following records the old Windows workflow. It requires the historical
+report directories in the recovery checkout; it is not a command for producing
+the audited confirmation or a current Linux benchmark.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\export_public_benchmark_results.py `
@@ -78,7 +101,7 @@ From the repository root, after generating the two report directories:
   --output benchmark_experiment\results\neural_classical_workstation
 ```
 
-## Publication Recommendation
+### Historical publication recommendation
 
 Track the documentation, manifests, and compact tables in git. Publish full raw
 reports as GitHub Release assets or an archival record such as Zenodo. If the

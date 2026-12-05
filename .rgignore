@@ -1,0 +1,9 @@
+# Default current-evidence searches exclude legacy result packages.
+# Exact paths remain accessible for explicit audit/recovery work.
+/benchmark_experiment/results/
+/benchmark_experiment/neural_classical_workstation_analysis.md
+/benchmark_experiment/neural_classical_estimator_benchmark_spec.md
+/paper_neural_classical_benchmark/
+/lrdbench-nonstationary-lrd-cli-handoff.md
+/nonstationarity-lrd-mini-research-report.md
+/nonstationary-lrd-benchmark-report.tex

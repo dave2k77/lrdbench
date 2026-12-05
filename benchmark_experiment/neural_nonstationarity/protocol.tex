@@ -1,0 +1,81 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath,booktabs,enumitem,xurl}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist{nosep,leftmargin=*}
+\title{Nonstationary-LRD experiment\\Scope and qualification plan}
+\author{}
+\date{16 November 2026}
+\begin{document}
+\begin{center}
+{\Large\bfseries Nonstationary-LRD experiment\\[3pt]Scope and qualification plan}\par
+16 November 2026
+\end{center}
+
+\textbf{Status: classical review/versioning authorized; no frozen execution protocol.}
+The organisational pass is complete. The next authorized step is a separately versioned classical development candidate, compatibility checks and a dry-run. It does not include a qualification-panel or full benchmark run, or changes to frozen confirmation evidence. The editable source is authoritative; the accompanying PDF is a reading copy.
+
+\section{Question and scope}
+The proposed work asks how specified nonstationary observation effects and intrinsic changes alter target-specific memory estimates, and when a declared correction helps or harms recovery. Neural terminology supplies motivation and selected signal structure. The available cases are synthetic, not empirical neural recordings, a clinical validation or a demonstration of criticality.
+
+This is a separate workstream from the audited September classical-estimator confirmation. Preserve that study's frozen design, producer evidence, outputs and interpretation. The current programme's target--observation--measurement--assumptions--uncertainty chain remains the scope constraint; a new folder does not extend the completed confirmation.
+
+\section{Declare the target before scoring}
+The current implementation is \path{src/lrdbench/generators/nonstationary_lrd.py}. Its long-memory cases construct an ARFIMA source using the parameterisation $d=H-\tfrac12$; short-memory-labelled cases carry the reference label $H=0.5$. These are generator contracts to qualify, not a universal conversion for arbitrary observations.
+
+For every case, distinguish the clean source parameter, the transformed observed process and the estimator's actual input representation. Gain modulation, drift, regime changes and correction can change the object being measured. Error against a clean-source label is a \emph{recovery} criterion; it is not automatically error against an asymptotic Hurst parameter of the nonstationary observation. Examine finite-length simulation approximations and the interpretation of each reference label before treating them as ground truth. Do not equate an elevated finite-scale estimate with an LRD, criticality or mechanism decision.
+
+\section{Separate the four study arms}
+\begin{description}
+\item[Classical:] Compare exact estimator variants by case, target and failure rate.
+\item[Corrections:] Retain parent pairing; distinguish oracle from empirical information.
+\item[ML comparison:] Separate training, tuning and evaluation parents; use matched, qualified classical comparators for a declared prediction target.
+\item[ML OOD:] Declare held-out shifts and training information. Keep OOD performance separate from in-distribution accuracy and generic robustness claims.
+\end{description}
+
+\newpage
+\section{Evidence currently available}
+The authoritative catalogue is \path{runs.csv}; its paths are relative to the repository root. It contains 16 unique native runs, all produced with \texttt{lrdbench} 1.0.2 and classified as historical pre-repair evidence. There are 11 classical runs, 3 correction runs, 1 ML-comparison run and 1 ML-OOD run. Across these arms, 4 are software smokes, 4 are pilots and 8 are medium runs. These counts are not pooled sample sizes or counts of independent parent draws.
+
+Two ML run directories remain in the active checkout; fourteen locations resolve to the recovery checkout. No old result has been restored or relabelled as current. The separately preserved \texttt{CORRECTED} export is a merged derivative without its own native run identity and is not counted as an additional experiment. Dated drafts and helper scripts are linked from \path{historical/README.md}, with their original roles retained.
+
+The inventory checker verifies identities, locations and checksums for the saved environment, summary and recorded manifest. It does not hash full numerical payloads, reproduce simulations or audit scientific conclusions. Successful catalogue verification is not methodological validation.
+
+\section{Qualification gates before a new experiment}
+\begin{enumerate}
+\item \textbf{Freeze a bounded classical question first.} Select the target population, reference labels, length and nuisance grid, exact estimator variants, representations, scale bands, boundary rules and comparison summaries. Keep the correction and learned-estimator questions distinct.
+\item \textbf{Version the executable design separately.} Retain the existing manifests and recorded run manifests. Three current configurations---classical medium, ML comparison and ML OOD---still request \texttt{flat\_slope\_tol: 0.08}; current GHE rejects nonzero values. Removing the obsolete option is necessary for those calls, but does not qualify the remaining choices. Resolve input-representation and target conventions explicitly rather than relying on new defaults.
+\item \textbf{Qualify generation and pairing.} Check the generator's finite-length approximation and parameter regimes, seed derivation, parent identities and information available to corrections. A changed manifest identity can change record identities; old caches must not be assumed to represent the new design.
+\item \textbf{Specify evaluation and uncertainty.} Report attempted fits, failures, valid estimates and interval availability with explicit denominators. Evaluate coverage only for a justified target and a declared interval procedure. If detection is a question, specify the decision rule and relevant null population before interpreting threshold exceedances as false-positive rates.
+\item \textbf{Exercise a development gate.} Use the package CLI to validate and preview the versioned workload, then run a small qualification experiment and inspect its actual outputs. A parse, dry-run or software smoke does not establish scientific accuracy or calibration. Record resource feasibility and predeclare the transition to the full run.
+\item \textbf{Register new evidence honestly.} Retain the actual producer revision/environment, manifest, seed design, output contract and run identity. Extend the catalogue's evidence-status contract explicitly before adding development or qualified results; never upgrade a historical row merely because current software is installed.
+\end{enumerate}
+
+\newpage
+\section{Ownership and placement}
+\begin{itemize}
+\item \path{benchmark_experiment/neural_nonstationarity/}: navigation, this plan, the run index and study-specific analysis.
+\item \path{configs/suites/}: canonical executable configurations. The eight original manifests remain unchanged, with six force-included in the package distribution. The separate classical development-v2 candidate is local, not a new packaged suite.
+\item \path{src/lrdbench/}: reusable generators, estimators, preprocessing and execution. The current package CLI is the intended launcher after qualification.
+\item \path{reports/}: generated artifacts. Existing locations and embedded provenance remain unchanged. Future versioned manifests should use \path{reports/neural_nonstationarity/<arm>/<run_id>/}.
+\end{itemize}
+
+Do not relocate packaged configurations without updating discovery, packaging and tests. Export roots and fit-cache roots follow different resolution rules in the current runner; relocating a manifest or changing the working directory is not a purely cosmetic action. Link preserved originals instead of creating duplicate active copies. The broken workbook-specific launcher is historical material, not a second supported execution route.
+
+\section{Acceptance boundary for this organisational pass}
+The delivered directory must provide working navigation, a deduplicated run index grounded in saved metadata, an exercised read-only inventory checker, and this editable document with an inspected PDF. Existing configurations, saved results, datasets, learned models and canonical confirmation exports must remain in place. No benchmark rerun, estimator retuning, raw-data migration or change to frozen evidence is part of this pass.
+
+\section{Source and navigation record}
+This plan follows the workspace's current research summary and records implementation facts from the local repository. It is not a new primary-literature review or a proof of the generator/estimator assumptions.
+\begin{itemize}
+\item Workspace scope: \path{knowledge-base/RESEARCH_SUMMARY.md}; manuscript navigation: \path{paper-drafts/README.md}.
+\item Separate confirmation: repository \path{docs/confirmation_benchmark.md} and \path{benchmark_experiment/remediation/protocol-v1/}.
+\item Current implementation: repository \path{src/lrdbench/generators/nonstationary_lrd.py}, \path{src/lrdbench/estimators/geometric.py} and \path{src/lrdbench/runner.py}.
+\item Executable manifest links, package-inclusion status and evidence-status definitions: this directory's \path{README.md}.
+\item Native run provenance: \path{runs.csv}, checked against each saved \path{manifest/environment.json}, \path{run_summary.json} and \path{manifest/benchmark_manifest.yaml}.
+\item Current classical candidate: \path{classical_candidate_review.tex} and \path{analysis/classical_development_v2_preflight.json}; software preflight only, not a new benchmark result.
+\item Preserved exploratory sources and recovery-only derivative: \path{historical/README.md}.
+\end{itemize}
+\end{document}

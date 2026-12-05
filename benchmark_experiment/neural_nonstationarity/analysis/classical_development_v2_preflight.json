@@ -1,0 +1,1106 @@
+{
+  "schema_version": 1,
+  "scope": "development_manifest_preflight_not_a_benchmark_run",
+  "created_at": "2026-11-16T12:57:32.259235+00:00",
+  "producer_head": "eafd6c44bfc72358e2d873441094112f044867b8",
+  "environment": {
+    "python": "3.12.13",
+    "lrdbench": "2.0.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "PyWavelets": "1.10.0",
+    "PyYAML": "6.0.3"
+  },
+  "manifest_path": "configs/suites/neural_nonstationary_lrd_classical_development_v2.yaml",
+  "manifest_sha256": "f314bca1f11f2307f7526dbf3b1c7ccf39d80647476367664e80b43c6bbb3526",
+  "source_sha256": {
+    "src/lrdbench/runner.py": "b0c2a18cd3e0dd02286a019baca73b72b9d7f077432c84196eac3369cc245423",
+    "src/lrdbench/manifest.py": "814cf7d7eb1273a50789fe83f3cf72827d01823ecfabcfcbb66de857d6ac4709",
+    "src/lrdbench/validation.py": "414fff04805d4c64cd43e24420c2812d054b1529e4fe4a6882210f3711272956",
+    "src/lrdbench/defaults.py": "cb5adccfe8b66456ce655c4e688ddc5a9e0cf51df5c97bee30cd0a84329c6857",
+    "src/lrdbench/execution.py": "f92824d64c9f40d96e3a7abb89c628d958d2893717a21f6ccc99cf5112f7e003",
+    "src/lrdbench/evaluator.py": "55eb3d222e238c8686156ca36771f54898bdfc18c3510f82f3b317a04a272c46",
+    "src/lrdbench/result_store.py": "55e3d2a4415a17ec5cde20e1bbf26b3cd3b1b892d72240581d2cf94d3cbf8afa",
+    "src/lrdbench/bootstrap.py": "e7225ff9aaaf0b391e178b713fe85815a70a0a741e30b92ae300aeba8cab542c",
+    "src/lrdbench/generators/nonstationary_lrd.py": "760bc7f270c94f5be4288e080d96f90660c32a1b4c8317f1783bd3d5f47eafd0",
+    "src/lrdbench/generators/_signal.py": "8568ea096ed5bead937fda472cf361ce63191f54730fb72c9e906c5aac3fb469",
+    "src/lrdbench/estimators/_fit_utils.py": "7b85c422696e2659f882b83b3caa4d6d3889bbb9202d274980f3ab755c56edcd",
+    "src/lrdbench/estimators/temporal.py": "cc5219965551311c86464c830f71e3f1c6b0b43f439a7e8e6fc5aebd5def9ab4",
+    "src/lrdbench/estimators/spectral.py": "5d707a46e9c5699873d9dbfd37a30f64280325078241e421493c6fa452cae8f9",
+    "src/lrdbench/estimators/wavelet.py": "1b5ac2bdd201077e5193b10297bb34a18802af4b3320ca06d1844856401975e0",
+    "src/lrdbench/estimators/geometric.py": "adbfe7b882b9af2918d548dfb78056d778a618e096c2f57c30299f25cef6152a"
+  },
+  "commands": [
+    {
+      "argv": [
+        "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench/.venv-linux/bin/lrdbench",
+        "validate",
+        "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench/configs/suites/neural_nonstationary_lrd_classical_development_v2.yaml"
+      ],
+      "cwd": "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench",
+      "exit_code": 0,
+      "stdout": "manifest_valid=/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench/configs/suites/neural_nonstationary_lrd_classical_development_v2.yaml\nmanifest_id=neural_nonstationary_lrd_classical_development_v2\nmode=ground_truth\nestimators=16\nmetrics=7\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench/.venv-linux/bin/lrdbench",
+        "run",
+        "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench/configs/suites/neural_nonstationary_lrd_classical_development_v2.yaml",
+        "--dry-run",
+        "--no-plugins"
+      ],
+      "cwd": "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench",
+      "exit_code": 0,
+      "stdout": "mode=ground_truth\nn_records=24\nn_estimators=16\nn_fit_jobs=384\nglobal_seed=20261116\ndry_run=completed (no estimators were fitted)\n",
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench/.venv-linux/bin/python",
+        "-m",
+        "pytest",
+        "tests/unit/test_nonstationarity_classical_candidate.py",
+        "-q",
+        "-o",
+        "addopts=",
+        "-p",
+        "no:cacheprovider"
+      ],
+      "cwd": "/home/davianc/Documents/biomedical_engineering/benchmarking/lrdbench",
+      "exit_code": 0,
+      "stdout": "......                                                                   [100%]\n6 passed in 0.76s\n",
+      "stderr": ""
+    }
+  ],
+  "preview": {
+    "mode": "ground_truth",
+    "n_records": 24,
+    "n_estimators": 16,
+    "n_fit_jobs": 384,
+    "n_clean": 24,
+    "n_contaminated": 0,
+    "n_preprocessed": 0,
+    "global_seed": 20261116
+  },
+  "prospective_inputs": [
+    {
+      "record_id": "2d105c24e216b39a3493",
+      "case": "pure_short",
+      "n": 1024,
+      "seed": 542141950,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "cc3d1de8cf25797a14d0b01addf5ea427b4b41e54bf4dc68374090f73d56e9f5"
+    },
+    {
+      "record_id": "96392d393f84c873b638",
+      "case": "pure_short",
+      "n": 1024,
+      "seed": 1063537505,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "d73cf39923f1cef8a6085c431a5958bc14dfda33c8426334c4c0d7deb8c1fb72"
+    },
+    {
+      "record_id": "174070a1190f3ea72b3e",
+      "case": "pure_short",
+      "n": 4096,
+      "seed": 263588471,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "11391e9d5f0e4ab9347341418b7084951c4aaed87244eef8f799611e5ffc059f"
+    },
+    {
+      "record_id": "1c62e0866a8428a6b4d5",
+      "case": "pure_short",
+      "n": 4096,
+      "seed": 990941764,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "f5e03758a4042e313a84d7328642b8183c87009c243e3e838c1a4a11eb10f8a1"
+    },
+    {
+      "record_id": "2ae3040be50a00fd3479",
+      "case": "pure_lrd",
+      "n": 1024,
+      "seed": 916294921,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "c5d41639793b4796faee5d0244b966188ddf768ee88557f7ce5a6449a37f9373"
+    },
+    {
+      "record_id": "d2275b76b74a634ce44e",
+      "case": "pure_lrd",
+      "n": 1024,
+      "seed": 1936710031,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "e0f2f6326640e74aec4bddb0a580c4ec1ee1dd018aee6639bb46c70186f1fa79"
+    },
+    {
+      "record_id": "5a426fbe4e6905073059",
+      "case": "pure_lrd",
+      "n": 4096,
+      "seed": 384552291,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "b59bbe52fdf2a3731f7cf92b09948204919942d70c830d3b639da8d2cdbb016a"
+    },
+    {
+      "record_id": "9ea9f6156e93ab991e58",
+      "case": "pure_lrd",
+      "n": 4096,
+      "seed": 1270208609,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "51801346662e8d0d8ade4da78a11353647d2f835bae2f9a7d07a0c9e6e499c00"
+    },
+    {
+      "record_id": "429c3d65822362e0d4c6",
+      "case": "short_smooth_gain",
+      "n": 1024,
+      "seed": 1040950986,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "cb74a0bbc3efcf2c62d2655bedc5802782b10b1adeb9cc65e0eade146c26d56f"
+    },
+    {
+      "record_id": "b9805e4d14661983e01a",
+      "case": "short_smooth_gain",
+      "n": 1024,
+      "seed": 382822785,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "3bf929e434e5e8df390eeba10e12ba93873251931033989514133360ceec216d"
+    },
+    {
+      "record_id": "e3242eea8824bc377194",
+      "case": "short_smooth_gain",
+      "n": 4096,
+      "seed": 176029934,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "51994977ef0cb5339ff7eb64c2ca4ab6ebd5329d846e803ba90c42e0e654f58a"
+    },
+    {
+      "record_id": "4a2813fd6bc734317016",
+      "case": "short_smooth_gain",
+      "n": 4096,
+      "seed": 1357136531,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "6e6f7562254461fe9cc56bacc746c9a405d83ec4a253bc3904164fbdbd993994"
+    },
+    {
+      "record_id": "63139df57600792ba5b6",
+      "case": "short_piecewise_gain",
+      "n": 1024,
+      "seed": 20678523,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "21785dfb2285e4b3207c25bfee6fcea8a6abceac3a7f3e4ffd32d01d34d72eae"
+    },
+    {
+      "record_id": "26090061e7902d57e615",
+      "case": "short_piecewise_gain",
+      "n": 1024,
+      "seed": 2054641686,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "d2055adf6725638ee576b6a07793f88c2fb8198d59801937982f20e297a2f582"
+    },
+    {
+      "record_id": "d6aa378c35cceebc394e",
+      "case": "short_piecewise_gain",
+      "n": 4096,
+      "seed": 1734011410,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "cb6e6ff0e64f37566e40f17d8bf6b786c2bb1143764794febcf5b9f6be9f5c2b"
+    },
+    {
+      "record_id": "8db286701c51d4350aa7",
+      "case": "short_piecewise_gain",
+      "n": 4096,
+      "seed": 603891925,
+      "nominal_source_label": 0.5,
+      "parent_id": null,
+      "values_sha256_le_float64": "de8a25330d657a91aa765b28ea3ea894ff750aac3b985f7f985da39eb4380e3a"
+    },
+    {
+      "record_id": "4fd0a019d4bc3985765b",
+      "case": "lrd_smooth_gain",
+      "n": 1024,
+      "seed": 1286022703,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "346a641c52de79e18bedc91c5725d2ae31abe756c48a47e26b9a8fe6d084342f"
+    },
+    {
+      "record_id": "ac2383ae8cbbfbc4e1b5",
+      "case": "lrd_smooth_gain",
+      "n": 1024,
+      "seed": 223601812,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "b2c546183fe5ce34dfc456dc61f9c79f78da718115d9cde1bf21363e40f0f64e"
+    },
+    {
+      "record_id": "9048d31423ab1d341cda",
+      "case": "lrd_smooth_gain",
+      "n": 4096,
+      "seed": 1830423314,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "47e04f6f0b49f1065bc4ab048560472e5215bc80247bb6508a5ad454094ad8b4"
+    },
+    {
+      "record_id": "b17e8eecc8e75da7d492",
+      "case": "lrd_smooth_gain",
+      "n": 4096,
+      "seed": 1446003046,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "5835e2d5ea01370e40907707f2291e9b067ad85786ef2eea00bde145e368817c"
+    },
+    {
+      "record_id": "a680c2ba3dd0233b0e3f",
+      "case": "lrd_piecewise_gain",
+      "n": 1024,
+      "seed": 889018395,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "632e3fda31f27027cc3f9aaa0ee93438656384b8c13497a0b8fb70506c210f2c"
+    },
+    {
+      "record_id": "e7567935ab7b921b4507",
+      "case": "lrd_piecewise_gain",
+      "n": 1024,
+      "seed": 1730437469,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "bf82c180e8187ef61b6cd7dc1afa7b10c3e21a268bc6d2619e84bf5ec14d4b5e"
+    },
+    {
+      "record_id": "2e0324fbe99884f49165",
+      "case": "lrd_piecewise_gain",
+      "n": 4096,
+      "seed": 216881172,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "02f81f583609f2dc1b6302e8b3f61a8fbf3d9474671a0508bfed3207aa012199"
+    },
+    {
+      "record_id": "392cd309ffcf764675eb",
+      "case": "lrd_piecewise_gain",
+      "n": 4096,
+      "seed": 1811717860,
+      "nominal_source_label": 0.7,
+      "parent_id": null,
+      "values_sha256_le_float64": "6f5daa7e0f7e9169416b153c6b3bb88eea837f41214212cca11b4ed0510e3a65"
+    }
+  ],
+  "input_value_encoding": "contiguous IEEE-754 little-endian float64",
+  "same_manifest_input_regeneration_matches": true,
+  "compatibility_probe_scope": "four independent software fixtures, not fits on the 24 candidate records; finite output is not accuracy qualification",
+  "compatibility_checks": [
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "RS",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "DFA::short_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "DFA::balanced_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "DFA::long_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "DMA::short_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "DMA::balanced_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "DMA::long_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "GPH::narrow_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "GPH::wider_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "ModifiedLocalWhittle",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "WaveletOLS::broad_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "WaveletOLS::upper_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "WaveletOLS::conservative_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "Higuchi::short_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "Higuchi::long_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 1024,
+      "estimator": "GHE",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "RS",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "DFA::short_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "DFA::balanced_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "DFA::long_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "DMA::short_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "DMA::balanced_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "DMA::long_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "GPH::narrow_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "GPH::wider_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "ModifiedLocalWhittle",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "WaveletOLS::broad_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "WaveletOLS::upper_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "WaveletOLS::conservative_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "Higuchi::short_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "Higuchi::long_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_short",
+      "n": 4096,
+      "estimator": "GHE",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "RS",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "DFA::short_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "DFA::balanced_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "DFA::long_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "DMA::short_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "DMA::balanced_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "DMA::long_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "GPH::narrow_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "GPH::wider_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "ModifiedLocalWhittle",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "WaveletOLS::broad_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "WaveletOLS::upper_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "WaveletOLS::conservative_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "Higuchi::short_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "Higuchi::long_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 1024,
+      "estimator": "GHE",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "RS",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "DFA::short_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "DFA::balanced_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "DFA::long_scales",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "DMA::short_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "DMA::balanced_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "DMA::long_windows",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "GPH::narrow_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "GPH::wider_low_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "ModifiedLocalWhittle",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "WaveletOLS::broad_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "WaveletOLS::upper_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "WaveletOLS::conservative_band",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "Higuchi::short_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "Higuchi::long_k",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    },
+    {
+      "case": "pure_lrd",
+      "n": 4096,
+      "estimator": "GHE",
+      "valid": true,
+      "finite_point": true,
+      "n_bootstrap": 0,
+      "ci_count": 0,
+      "warnings": [],
+      "failure_reason": null
+    }
+  ],
+  "seed_order_probe": {
+    "same_record_id": true,
+    "seeds": [
+      1612765152,
+      1312731741
+    ],
+    "different_seeds": true
+  },
+  "ignored_option_probe": {
+    "scope": "same explicit seed at generator boundary; runner seed hashing is a separate issue",
+    "supplied_method": "cholesky",
+    "values_equal": true
+  },
+  "driver_covariance_comparison_scope": "unstandardized unit-innovation driver only, before sample centering and gain; no adequacy tolerance or estimator-bias conclusion",
+  "driver_covariance_comparisons": [
+    {
+      "n": 1024,
+      "nominal_H": 0.7,
+      "truncation": 10240,
+      "lag": 128,
+      "finite_filter_covariance": 0.01484825571915879,
+      "exact_arfima_covariance": 0.015159789597352478,
+      "relative_shortfall": 0.020550013322618632
+    },
+    {
+      "n": 1024,
+      "nominal_H": 0.7,
+      "truncation": 10240,
+      "lag": 512,
+      "finite_filter_covariance": 0.006283537190360426,
+      "exact_arfima_covariance": 0.006598687727931058,
+      "relative_shortfall": 0.04775957744396009
+    },
+    {
+      "n": 4096,
+      "nominal_H": 0.7,
+      "truncation": 40960,
+      "lag": 128,
+      "finite_filter_covariance": 0.015024566273346494,
+      "exact_arfima_covariance": 0.015159789597352478,
+      "relative_shortfall": 0.008919868124660502
+    },
+    {
+      "n": 4096,
+      "nominal_H": 0.7,
+      "truncation": 40960,
+      "lag": 512,
+      "finite_filter_covariance": 0.0064630811333421705,
+      "exact_arfima_covariance": 0.006598687727931058,
+      "relative_shortfall": 0.02055053977094401
+    }
+  ],
+  "preserved_sha256": {
+    "configs/suites/neural_nonstationary_lrd_correction_pilot.yaml": "29bc32c48230dc3116b1d644b6e2c28e8da078025d790abb834af327fc9a84ab",
+    "configs/suites/neural_nonstationary_lrd_ml_vs_classical_medium.yaml": "d2fb497abbd841d9140f1a7b3b15c17761c52664ac4157fb1cb1fb63a6cb8e39",
+    "configs/suites/smoke_nonstationary_lrd.yaml": "9e20dc71da6b584ad6d979dd1b0c411a4dd7c0433f901cd6c54acbdcb0c534ef",
+    "configs/suites/neural_nonstationary_lrd_ml_ood_medium.yaml": "3564a815e2d253b8e35b59bf8742d0e8b16c36594a19bfb51b2cf5a68e18e91f",
+    "configs/suites/neural_nonstationary_lrd_correction_medium_temporal.yaml": "5bd304c69229081ae394353adb9c9975859cefd621be8f9aeee6db5921acdafa",
+    "configs/suites/smoke_nonstationary_lrd_corrections.yaml": "02134aa13919beb9c3dcf2fc9e5e5331bcc64173360edaf2cbd4bc7df780dd89",
+    "configs/suites/neural_nonstationary_lrd_classical_medium.yaml": "47bf70ebc61545ce8660c8ff9848e846f46252443566e76ada9888ccd77787f6",
+    "configs/suites/neural_nonstationary_lrd_pilot.yaml": "5801c0014dc35325400d11fefaa1afda679018b1de9ae2a4effdd97462728b87",
+    "benchmark_experiment/remediation/confirmation_audit/results/cell_accounting.csv": "91b54648bc77f674f967c57122308d025a24a958069a6eec4d0cf643833d025d",
+    "benchmark_experiment/remediation/confirmation_audit/results/stress_cells.csv.gz": "8342939918c091cf7f1d0036cf287dd93085f855f7d3d5e5640d40c5e7143052",
+    "benchmark_experiment/remediation/confirmation_audit/results/draft_claim_ledger.csv": "bbd03191dbe28764064713c297a3d02d4f0976ac89c52511fcfc4bab5a1811c8",
+    "benchmark_experiment/remediation/confirmation_audit/results/intervals_cells.csv.gz": "86d4d010e6b1dae8fa4bdeb70ed8d57ff3053c21eb6e3ab7c61da773f9ccb684",
+    "benchmark_experiment/remediation/confirmation_audit/results/clean_accuracy.svg": "6bea4afe56ccd7f10fa666c779526663239bf73b744d52a310472ecbc6d15f67",
+    "benchmark_experiment/remediation/confirmation_audit/results/accuracy_mae.csv": "897ac03e2ab2e7686ccd26b902d3fc0f318ee92831f20743e85329734d646ecb",
+    "benchmark_experiment/remediation/confirmation_audit/results/package_validation.json": "4b9b6697cef5f70e1cfa2f2daf48c70e252ac840bda059588cefcbc3104a7fbb",
+    "benchmark_experiment/remediation/confirmation_audit/results/audit_evidence.json": "08c7520e7e4f5f6cc0e382f5525e3c28e30f1f7ab6f2c8fff4721d88018ae4df",
+    "benchmark_experiment/remediation/confirmation_audit/results/interval_coverage.png": "5ad03687fef4c2874a4a94f5198905134e96c54abb7dcfef10be3c4520553111",
+    "benchmark_experiment/remediation/confirmation_audit/results/intervals_domains.csv.gz": "1edfc9ceab0e709e9edc4335830c3828c8fa79d9c644712fb9e454e615781b0d",
+    "benchmark_experiment/remediation/confirmation_audit/results/export_provenance.json": "7999976b3995d90aa3f80ed7cbdfba816c070207f7a3e04b42d37827095eb4aa",
+    "benchmark_experiment/remediation/confirmation_audit/results/stress_domains.csv.gz": "e062d5f45e77d707d7df3594a8dd00716b3193994dcea46c7d6b218b124fb09f",
+    "benchmark_experiment/remediation/confirmation_audit/results/accuracy_cells.csv.gz": "9c187fd4778514d99d2e914aff5e6b36a554ea1c673d98286c8add9f54521b1a",
+    "benchmark_experiment/remediation/confirmation_audit/results/clean_accuracy.png": "91312a537ad576e459fe28d6b17bba6506940a32e693e1d01cd398cbc7d6566f",
+    "benchmark_experiment/remediation/confirmation_audit/results/planned_contrasts.csv.gz": "3587b3f8040be92e2c0503260ea08de2bb0b4c794d05844a05ed7a14963d86cc",
+    "benchmark_experiment/remediation/confirmation_audit/results/interval_coverage.svg": "9e77039884e994b4fc8fe2ae32767771d58cf1cffe0aa52489f8c8e62eba8ed6",
+    "benchmark_experiment/remediation/confirmation_audit/results/verification.json": "c2c591bae129f110aef0b034bd45e8a3ff27bdf922e6c731e7e4954f61edf367",
+    "benchmark_experiment/remediation/confirmation_audit/results/stress_effects_domains.csv": "2a1bdc9eb8fb37561dc6a5ce2f3a7d053670e883ebbdab0da617879b42c54a91",
+    "benchmark_experiment/remediation/confirmation_audit/results/interval_coverage.csv": "c8ed74d38729d29a2a18825b19493fee89851dd5cd1f9444d88f7089331867dc",
+    "benchmark_experiment/remediation/confirmation_audit/results/narrative_evidence.csv": "fa85eed067f3f5622f6cd6fe05c48913046c2f34ba600ba7e4bd3857cc5d3ba7",
+    "benchmark_experiment/remediation/confirmation_audit/results/accuracy_domains.csv.gz": "d57ab24a4490c86187366c1e74b971231916022dd8b774247fc6ffc9eb90f39b",
+    "benchmark_experiment/neural_nonstationarity/runs.csv": "ed941bc38b49b6605b42d1c40d0ce80772cca7ce279acbfc94991a3005514ee0"
+  },
+  "qualification_panel_executed": false,
+  "full_benchmark_executed": false,
+  "production_ready": false,
+  "unresolved_gates": [
+    "finite-MA and AR-startup/normalization qualification over actual analysis scales",
+    "parameter-order sensitivity in seed derivation: preserve exact input/source bytes; do not infer semantic-order invariance",
+    "minimum usable scales/segments and scientific acceptance criteria",
+    "independent evaluation and calibration/uncertainty design before any production claim"
+  ]
+}

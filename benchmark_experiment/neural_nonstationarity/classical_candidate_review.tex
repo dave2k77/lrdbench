@@ -1,0 +1,108 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath,booktabs,enumitem,xurl}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist{nosep,leftmargin=*}
+\begin{document}
+\begin{center}
+{\Large\bfseries Classical development candidate v2\\[3pt]Review and preflight}\par
+16 November 2026
+\end{center}
+
+\textbf{Disposition: software preflight passes; scientific qualification remains open.}
+The owner authorized review and versioning after the organisational pass. This checkpoint supplies a local development manifest, not a production protocol or a rerun of the September confirmation. No qualification-panel or full benchmark was executed.
+
+\section{Candidate and scope}
+The canonical configuration is repository
+\path{configs/suites/neural_nonstationary_lrd_classical_development_v2.yaml}.
+It previews 24 independently seeded records and 16 estimator pipelines: 384 prospective point fits. The six cases are the pure short/LRD controls and their smooth-gain and piecewise-gain case families. Lengths are 1024 and 4096 samples, with two replicates per cell; nominal reference labels are 0.5 for short cases and 0.7 for LRD cases. This is an operational check panel, not a precision or power design. The original eight manifests and historical run index remain unchanged.
+
+\section{Compatibility changes, without silent retuning}
+\begin{itemize}
+\item Remove GHE's rejected nonzero \texttt{flat\_slope\_tol}; declare geometric input as \texttt{increments}, invoking one cumulative-sum adapter with a zero origin.
+\item Set \texttt{n\_bootstrap: 0} on every estimator. \texttt{supports\_ci: false} is metadata, not a draw-count switch. Disable the separate benchmark-summary bootstrap as well.
+\item Remove the two Periodogram aliases of GPH. Keep the genuine scale/band variants; do not count duplicate point statistics as independent methods.
+\item Retain RS's existing correction, existing scale bounds and GHE's implicit moment order, now explicit as $q=2$. Do not silently substitute the separate confirmation's $q=1$ specification.
+\item Disable cache reads/writes and leaderboards. Omit threshold-exceedance, coverage and cross-estimator pooling metrics; retain nominal-label errors, validity, runtime and within-method variant diagnostics.
+\end{itemize}
+
+\section{Retained algorithm groups}
+\small
+\begin{tabular}{@{}p{2.7cm}p{1.0cm}p{11.0cm}@{}}
+\toprule
+Group & Count & Candidate settings \\
+\midrule
+RS & 1 & Bounds 8--512, ratio 1.5, Anis--Lloyd correction retained. \\
+DFA & 3 & Linear detrending; bounds 8--128, 12--256, 16--512. \\
+DMA & 3 & Same bounds; current implementation is backward DMA. \\
+GPH & 2 & $m=32,64$ Fourier bins; no taper. \\
+Local Whittle & 1 & $m=64$; ordinary Gaussian local Whittle despite its legacy name. \\
+WaveletOLS & 3 & Original db2 broad/reduced and db4 conservative variants. \\
+Higuchi & 2 & Increment adapter; $k_{\max}=32,64$. \\
+GHE & 1 & Increment adapter; $q=2$, 16 candidate lags, minimum 1; maximum $\lfloor(n+1)/8\rfloor$. \\
+\bottomrule
+\end{tabular}
+\normalsize
+
+\newpage
+\section{Scientific and reproducibility gates}
+\textbf{Reference labels are not observed-law truth.}
+The wrapper standardizes the sources and final observation, and adds noise even in its ``pure'' cases. Its short control is zero-start AR(1), not stationary-initialized white noise. The reported H label is a clean-source/reference convention. Bias, MAE and RMSE would measure recovery against that label; they do not establish an asymptotic H for every transformed observation. Cases are independent draws, not paired clean/contaminated descendants. Comparisons between estimators on the same record can be paired.
+
+\textbf{The driver approximation must be qualified.}
+The wrapper uses the finite-MA route with cutoff $L=\min(10n,50000)$, not the helper's exact covariance sampler. A same-seed probe confirmed that adding \texttt{method: cholesky} leaves values unchanged while that unused option is copied into truth metadata. The candidate does not include that option, an unsupported burn-in, or invented sampling-rate metadata. All scales here are in samples.
+
+For the candidate's nominal $H=0.7$, the preflight compares the finite-filter covariance with the package's exact ARFIMA covariance formula:
+\begin{center}
+\begin{tabular}{rrr}
+\toprule
+Length $n$ & Lag & Relative covariance shortfall \\
+\midrule
+1024 & 128 & 2.055\% \\
+1024 & 512 & 4.776\% \\
+4096 & 128 & 0.892\% \\
+4096 & 512 & 2.055\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+These are deterministic driver-kernel discrepancies \emph{before} sample centering, scaling or gain. They are not estimator-bias measurements and do not establish acceptability; no tolerance has yet been adopted. AR startup, normalization and nuisance boundaries need their own checks.
+
+\textbf{Seed derivation is order-sensitive.}
+The runner sorts parameter items for record IDs but hashes insertion-order-dependent representations for seeds. A bounded probe produced the same record ID but different seeds after reordering equivalent parameters. This is not a duplicate-ID defect in the candidate's 24 distinct cells. Identical candidate bytes did reproduce every seed and value hash; saved run YAML also preserves ordering. Nevertheless, exact-byte reproducibility must not be described as invariance to equivalent manifest formatting. Fix or explicitly resolve this identity policy before a scientific run; do not modify frozen producer evidence.
+
+\textbf{Usable scales and interpretation remain decisions.}
+At $n=1024$, the retained RS grid ends at 454 with only two blocks, and the longest DFA grid ends at 452 with two segments. Preserving old bounds does not endorse their precision. Wavelet OLS uses symmetric boundaries and signed-detail sample variances; \texttt{j\_drop\_high} removes fine levels and \texttt{j\_drop\_low} removes coarse levels. The legacy ``upper'' variant removes an additional coarse octave. Local Whittle's fixed $d$ bounds and finite out-of-range outputs of other methods also require explicit treatment, not silent filtering.
+
+\newpage
+\section{What was actually verified}
+The machine-readable record is
+\path{analysis/classical_development_v2_preflight.json}.
+It stores actual command outputs, the candidate checksum, checksums of 15 relevant source files, environment versions and prospective input identities. Git HEAD alone does not identify the uncommitted candidate.
+\begin{itemize}
+\item Public validation and dry-run passed without fitting the candidate grid.
+\item Identical manifest bytes reproduced all 24 record IDs, seeds and little-endian float64 value hashes. These are independent case draws, not correction descendants.
+\item Sixty-four bounded compatibility checks exercised the 16 pipelines on four separate software fixtures: pure short/LRD signals at both lengths. All returned finite valid points, zero requested bootstrap draws and no confidence intervals. These were \emph{not} the 384 candidate-grid fits and establish neither accuracy nor calibration.
+\item Six regression tests check isolation, the geometric adapter against explicit integration, retained settings and duplicate-alias removal. The original GHE failure was reproduced, not replaced by a forced estimate.
+\item The eight original configurations, 21 canonical result files and historical index matched their pre-change checksums. No native run ID or historical-catalogue entry was created for preflight checks.
+\end{itemize}
+
+Finite completion is software evidence only, not an independent scientific audit. The existing method-to-source map retains its applicability gaps.
+
+\section{Next decision and execution boundary}
+\begin{enumerate}
+\item Resolve seed canonicalization under a separate, versioned software repair with regression tests; preserve historical and frozen producer paths.
+\item Qualify the driver approximation, AR startup, preprocessing/normalization and usable scale counts against declared references and tolerances. Decide whether a new generator implementation is needed; the wrapper cannot select exact sampling by adding an ignored YAML key.
+\item Decide the final moment/correction/scale choices explicitly. A reduced roster, $q=1$, different RS correction or shortened bands would be new design choices, not corrections silently applied here.
+\item Only then approve the bounded development-panel run and its failure/acceptance criteria. Inspect that run's actual outputs before considering a larger, independently reserved scientific design. Register development evidence separately from the historical catalogue and completed confirmation.
+\end{enumerate}
+
+\section{Implementation anchors}
+Repository paths: \path{src/lrdbench/generators/nonstationary_lrd.py:185--345},
+\path{src/lrdbench/generators/_signal.py:80--136},
+\path{src/lrdbench/runner.py:43--51,339--411},
+\path{src/lrdbench/estimators/_fit_utils.py:24--85},
+\path{src/lrdbench/estimators/geometric.py:121--261},
+\path{src/lrdbench/evaluator.py:726--762,1081--1167}, and the temporal, spectral and wavelet modules bound in the preflight record. Workspace context is \path{knowledge-base/ESTIMATOR_SOURCE_MAP.md} and its estimation/uncertainty category synthesis. The separate study's frozen protocol remains untouched.
+\end{document}

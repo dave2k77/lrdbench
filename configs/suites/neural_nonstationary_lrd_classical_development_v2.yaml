@@ -1,0 +1,199 @@
+# Development-only nominal-source-label recovery panel, not a frozen study.
+# No production/calibration claim follows from successful fits or this preview.
+# Preserve parameter order: the current runner's seed hash uses mapping repr.
+manifest_id: neural_nonstationary_lrd_classical_development_v2
+name: neural_nonstationary_lrd_classical_development_v2
+description: >-
+  Development-only compatibility panel for nominal source-label recovery.
+  Independent case draws; no observed-law LRD, calibrated detection or coverage
+  claim. The NonstationaryLRD wrapper uses its finite-MA approximation; this
+  configuration does not select exact ARFIMA sampling or an AR burn-in.
+mode: ground_truth
+validation:
+  reject_unknown_keys: true
+source:
+  type: generator_grid
+  generators:
+    - family: NonstationaryLRD
+      params:
+        case: [pure_short]
+        H: [0.5]
+        n: [1024, 4096]
+        ar_phi: [0.35]
+        noise_scale: [0.04]
+        sigma: [1.0]
+      replicates: 2
+    - family: NonstationaryLRD
+      params:
+        case: [pure_lrd]
+        H: [0.7]
+        n: [1024, 4096]
+        noise_scale: [0.04]
+        sigma: [1.0]
+      replicates: 2
+    - family: NonstationaryLRD
+      params:
+        case: [short_smooth_gain]
+        H: [0.5]
+        n: [1024, 4096]
+        ar_phi: [0.35]
+        noise_scale: [0.04]
+        sigma: [1.0]
+        gain_amplitude: [0.8]
+        gain_period: [null]  # The implemented rule is 2*n samples.
+      replicates: 2
+    - family: NonstationaryLRD
+      params:
+        case: [short_piecewise_gain]
+        H: [0.5]
+        n: [1024, 4096]
+        ar_phi: [0.35]
+        noise_scale: [0.04]
+        sigma: [1.0]
+        gain_amplitude: [0.8]
+        segments: [8]
+      replicates: 2
+    - family: NonstationaryLRD
+      params:
+        case: [lrd_smooth_gain]
+        H: [0.7]
+        n: [1024, 4096]
+        noise_scale: [0.04]
+        sigma: [1.0]
+        gain_amplitude: [0.8]
+        gain_period: [null]
+      replicates: 2
+    - family: NonstationaryLRD
+      params:
+        case: [lrd_piecewise_gain]
+        H: [0.7]
+        n: [1024, 4096]
+        noise_scale: [0.04]
+        sigma: [1.0]
+        gain_amplitude: [0.8]
+        segments: [8]
+      replicates: 2
+estimators:
+  - name: RS
+    family: temporal
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+      min_scale: 8
+      max_scale: 512
+      scale_ratio: 1.5
+      use_anis_lloyd_correction: true
+  - name: DFA
+    family: temporal
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+      detrend_order: 1
+    variants:
+      - name: short_scales
+        params: {min_scale: 8, max_scale: 128}
+      - name: balanced_scales
+        params: {min_scale: 12, max_scale: 256}
+      - name: long_scales
+        params: {min_scale: 16, max_scale: 512}
+  - name: DMA
+    family: temporal
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+    variants:
+      - name: short_windows
+        params: {min_scale: 8, max_scale: 128}
+      - name: balanced_windows
+        params: {min_scale: 12, max_scale: 256}
+      - name: long_windows
+        params: {min_scale: 16, max_scale: 512}
+  - name: GPH
+    family: spectral
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+      taper: none
+    variants:
+      - name: narrow_low_band
+        params: {m: 32}
+      - name: wider_low_band
+        params: {m: 64}
+  - name: ModifiedLocalWhittle
+    family: spectral
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+      m: 64
+  - name: WaveletOLS
+    family: wavelet
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+    variants:
+      - name: broad_band
+        params: {wavelet: db2, j_drop_low: 1, j_drop_high: 1}
+      - name: upper_band
+        params: {wavelet: db2, j_drop_low: 2, j_drop_high: 1}
+      - name: conservative_band
+        params: {wavelet: db4, j_drop_low: 1, j_drop_high: 2}
+  - name: Higuchi
+    family: geometric
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+      input_representation: increments
+    variants:
+      - name: short_k
+        # The wrapper integrates the supplied increment sequence exactly once.
+        params: {k_max: 32}
+      - name: long_k
+        params: {k_max: 64}
+  - name: GHE
+    family: geometric
+    target_estimand: hurst_scaling_proxy
+    supports_ci: false
+    supports_diagnostics: true
+    params:
+      n_bootstrap: 0
+      n_scales: 16
+      h_min: 1
+      input_representation: increments
+      q: 2.0  # Preserve the old implicit moment order; do not silently choose q=1.
+      h_max: null  # Resolve to integrated path length // 8, as documented.
+metrics:
+  - bias
+  - mae
+  - rmse
+  - validity_rate
+  - runtime
+  - parameter_variant_sensitivity
+  - max_variant_drift
+leaderboards: []
+uncertainty:
+  enabled: false
+report:
+  formats: [html, csv]
+  include_provenance: true
+  export_root: reports/neural_nonstationarity/classical
+  figure_set: [sensitivity_heatmap]
+seeds:
+  global_seed: 20261116
+execution:
+  max_workers: 1
+  cache_read: false
+  cache_write: false
