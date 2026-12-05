@@ -73,7 +73,8 @@ DOCUMENT_PYTHON benchmark_experiment/manuscript_v3/verify_manuscript.py --docx r
 Replace the interpreter placeholders with executable paths. The science environment needs
 NumPy, pandas and Matplotlib; use the recorded scientific environment for reproduction.
 The document environment needs python-docx, lxml and pypdf. Native equation XML is included;
-Microsoft Office is only needed by the optional equation-regeneration utility.
+Microsoft Office was only needed by the optional equation-regeneration utility,
+now retained in the local Windows migration archive rather than the active checkout.
 See the [package README](https://github.com/dave2k77/lrdbench/blob/main/benchmark_experiment/manuscript_v3/README.md)
 for the original build environment and rendering procedure. Check every rendered page
 after changing prose, tables, figures or layout. The resolved `manuscript.md` still contains

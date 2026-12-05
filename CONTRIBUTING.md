@@ -45,6 +45,53 @@ If you are working in a minimal environment without `pytest-cov`, use
 `python -m pytest -q -o addopts=''` for a no-coverage smoke check. Full submissions should still
 run the default `python -m pytest` after installing the `test` extra.
 
+## Linux development environment
+
+Linux is the active local environment. The copied Windows `.venv` and legacy
+release-packaging script have been archived outside the checkout; keep those
+historical copies intact. Windows helpers in read-only `tools/` directories await
+permission to move. See the workspace's `archive/benchmarking/windows-2026-11-16/README.md`
+for the move manifest and restoration paths. Public cross-platform compatibility
+notes below do not change the local Linux default.
+From the repository root, the Python 3.12 / Linux x86_64 development snapshot is:
+
+```bash
+uv venv --python 3.12 .venv-linux
+uv pip install --python .venv-linux/bin/python --torch-backend cu128 \
+  -r requirements-linux-development.txt -e ".[all,notebooks]"
+source .venv-linux/bin/activate
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+export MPLBACKEND=Agg
+python -m pip check
+```
+
+Only create the environment on first setup; activate the existing one on later
+sessions. The snapshot includes scientific libraries, reporting/Parquet, ML/NN,
+notebooks, tests, lint/type checking, documentation/build tools, and the
+`python-docx`, `lxml` and `pypdf` manuscript dependencies. CUDA 12.8 wheels require
+a compatible NVIDIA driver; CPU-only machines should resolve a separate snapshot
+using `--torch-backend cpu` rather than reuse the CUDA-specific pins.
+
+For background jobs or external task runners, pass `.venv-linux/bin/python`
+explicitly and set the numerical thread variables in that process: do not assume
+they inherit an interactive shell's activation. The general benchmark CLI's
+`--dry-run` materializes inputs but does not fit estimators; preview small suites
+first.
+
+LaTeX compilation is separate from the Python requirements. This local setup uses
+Tectonic 0.17.0 in `.venv-linux/bin/tectonic`; it is not installed by pip. The
+official `tectonic-0.17.0-x86_64-unknown-linux-musl.tar.gz` release archive has
+SHA-256 `8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7`.
+Obtain it from the [official release](https://github.com/tectonic-typesetting/tectonic/releases/tag/tectonic%400.17.0),
+verify the checksum before unpacking, and use `tectonic --outdir <fresh-build-dir>
+<source.tex>`. First use downloads TeX support files into its user cache. This is
+not a full TeX Live installation and does not provide `pdflatex` or `latexmk`.
+
+This is a **development environment, not the frozen confirmation runtime**.
+Do not change the production environment/source guards to make a historical run
+resume here. Exact reproduction or a new Linux confirmation requires the
+separate qualification described in the [confirmation guide](docs/confirmation_benchmark.md).
+
 ## Windows notes
 
 - **Line endings** are governed by `.gitattributes` (text files are LF, `*.ps1`/`*.bat`/`*.cmd`

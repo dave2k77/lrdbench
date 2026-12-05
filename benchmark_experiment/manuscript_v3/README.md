@@ -2,6 +2,15 @@
 
 This package rebuilds the paper from the audited confirmation experiment. The manuscript is a synthetic increment study; it contains no empirical EEG validation, calibrated LRD test or universal estimator ranking. The original draft and design PDFs are unchanged.
 
+**Local Linux migration:** the optional Microsoft Office-only `build_equations.py`
+utility is archived under the workspace's
+`archive/benchmarking/windows-2026-11-16/payload/lrdbench/benchmark_experiment/manuscript_v3/`.
+The checked-in `equations.omml.json` remains unchanged and ordinary document
+building does not require that utility. The Windows commands below record the
+original build environment, not current local setup; use the Linux environment
+described in `CONTRIBUTING.md`. The scientific reproduction requirements remain
+unchanged.
+
 The editable deliverable is `lrdbench-manuscript-v3.docx` in the workspace's `rebuilt-manuscript` directory. Its main text is approximately 5,800 words including abstract, references excluded. It contains four main tables, two main figures, a methods supplement and three complete stress-profile figures. Table S1 occupies two physical tables across two pages.
 
 ## Sources and generation
@@ -10,7 +19,7 @@ The editable deliverable is `lrdbench-manuscript-v3.docx` in the workspace's `re
 - `manuscript.md` is the resolved typesetting source. Placement commands are consumed by the Word builder; this is not a separate finished reading edition.
 - `prepare_assets.py` checks the audited export hashes, inserts numeric statements, and generates the tables and PNG/SVG figures. It imports no producer modules and reruns no benchmark fits. `tables/evidence_map.csv` maps all insertions and figure/table values to their source rows.
 - `build_docx.py` builds the Word document with editable text, tables and native equations, using `document_data.json`, `references.json` and `equations.omml.json`.
-- `build_equations.py` is an optional regeneration utility using Microsoft's installed MathML transform. The resulting OMML is included, so Office is not needed for ordinary document rebuilding.
+- The archived `build_equations.py` is an optional regeneration utility using Microsoft's installed MathML transform. The resulting OMML is included, so Office is not needed for ordinary document rebuilding.
 - `verify_manuscript.py` reconciles the source rows, checks all seven compressed export hashes, tests workload identities and boundary/coverage counts, and checks the Word structure. Visual review is separate.
 - `verification.json` records the passing checks for the delivered Word file; `visual_review.json` records the completed 24-page visual review and exact artifact hashes.
 - `references.json` records DOI links, the primary pages consulted, and limits to full-text access. No performance conclusion is borrowed from an inaccessible article.

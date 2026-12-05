@@ -7,6 +7,7 @@ dist/
 build/
 site/
 .venv/
+.venv-linux/
 venv/
 .pytest_cache/
 .mypy_cache/
@@ -41,3 +42,16 @@ tools/
 lrdbench-nonstationary-lrd-cli-handoff.md
 nonstationarity-lrd-mini-research-report.md
 nonstationary-lrd-benchmark-report.tex
+
+# Literature retrieval and curation runtime outputs (local only)
+.licenses/
+curation_outputs/
+data/downloads/
+paper_ids.txt
+
+# Local-only superseded paper bundle and agent workspace settings
+paper_neural_classical_benchmark/
+.agent/
+.agents/
+.claude/
+CLAUDE.md
