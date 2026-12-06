@@ -109,12 +109,13 @@ source:
 
 Supported `missing_policy` values are:
 
-- `drop` (default): drop rows where the value or declared time column is missing or non-finite;
-- `error`: reject the record if any value or declared time entry is missing or non-finite.
+- `error` (default): reject the record if any value or declared time entry is missing or non-finite;
+- `drop`: drop rows where the value or declared time column is missing or non-finite (emits a `RuntimeWarning` when interior samples are dropped because collapsing interior gaps alters temporal lags).
 
 Dropping samples can create irregular time gaps. Most bundled estimators operate on the retained
 value sequence and assume regular sampling; preserving a time column does not make their fits
-time-aware. Segment or otherwise resolve gaps explicitly before scientific use.
+time-aware, and non-monotonic or non-uniform timestamps emit a `RuntimeWarning` during load. Segment
+or otherwise resolve gaps explicitly before scientific use.
 
 The loader preserves `time_column` as `SeriesRecord.time_axis`, stores `sampling_rate`, attaches the
 metadata to record annotations, and records a SHA-256 hash of each source CSV in
@@ -124,10 +125,15 @@ metadata to record annotations, and records a SHA-256 hash of each source CSV in
 Each CSV-backed record also receives a lightweight QC summary in `annotations.qc`, and the same
 fields are flattened into `raw/records.csv` with a `qc_` prefix. The current QC summary includes:
 
-- original, retained, and missing sample counts;
+- original, retained, missing, and `interior_missing_count` sample counts;
 - missing fraction after applying the declared missing-data policy;
-- time start, time end, and duration when a time column is supplied;
+- `time_start`, `time_end`, `duration`, `is_monotonic_time`, `is_uniformly_sampled`, `dt_median`, and `dt_max_rel_dev` when a time column is supplied;
 - retained-value minimum, maximum, mean, and standard deviation.
+
+For observational runs, `preprocessing_sensitivity` defaults to `sensitivity_mode: perturbations`
+(measuring mean absolute estimator shift across truth-free `linear_detrend`, `winsorize_1pct`, and
+`edge_trim_5pct` perturbations); set `preprocessing.sensitivity_mode: scale` for legacy finite-difference
+scaling.
 
 ## Choose metrics
 

@@ -118,9 +118,12 @@ def _ghe_hurst(
     return slope / q
 
 
-def _path_from_increments(x: np.ndarray) -> np.ndarray:
-    """Declared adapter: X[0] = 0 and X[t+1] = X[t] + x[t], without demeaning."""
-    return np.concatenate((np.zeros(1), np.cumsum(x)))
+def _path_from_increments(x: np.ndarray, *, center: bool = False) -> np.ndarray:
+    """Declared adapter: X[0] = 0 and X[t+1] = X[t] + x[t] (optionally centered increments)."""
+    arr = np.asarray(x, dtype=float)
+    if center and arr.size:
+        arr = arr - float(np.mean(arr))
+    return np.concatenate((np.zeros(1), np.cumsum(arr)))
 
 
 def _fit_geometric(
@@ -142,9 +145,13 @@ def _fit_geometric(
             failure_reason="input_representation_must_be_path_or_increments",
             estimator_version=version,
         )
+    raw_center = spec.parameter_schema.get("center_increments", False)
+    if not isinstance(raw_center, bool):
+        raise ValueError("center_increments must be a boolean")
+    center_increments = raw_center
 
     def from_increments(z: np.ndarray) -> float | None:
-        return path_statistic(_path_from_increments(z))
+        return path_statistic(_path_from_increments(z, center=center_increments))
 
     result = fit_with_block_bootstrap(
         record,
@@ -162,17 +169,24 @@ def _fit_geometric(
     outside = result.point is not None and not 0.0 <= result.point <= 1.0
     if outside:
         warnings += ("estimate_outside_nominal_hurst_range",)
+    if representation == "increments":
+        point_transform = (
+            "centered_cumulative_sum_with_zero_origin"
+            if center_increments
+            else "cumulative_sum_with_zero_origin"
+        )
+    else:
+        point_transform = "none"
     return replace(
         result,
         warnings=warnings,
         diagnostics={
             **result.diagnostics,
             "input_representation": representation,
-            "point_transform": "cumulative_sum_with_zero_origin"
-            if representation == "increments"
-            else "none",
+            "center_increments": center_increments,
+            "point_transform": point_transform,
             "bootstrap_representation": "increments",
-            "bootstrap_calibration": "not_established",
+            "bootstrap_calibration": "not_established_under_lrd",
             "point_clipped": False,
             "outside_nominal_hurst_range": outside,
             "method_parameters": dict(spec.parameter_schema),
@@ -183,7 +197,7 @@ def _fit_geometric(
 class HiguchiEstimator(BaseEstimator):
     """Higuchi fractal length curve; Hurst proxy H ≈ 2 − D for the time-series graph."""
 
-    VERSION = "0.3.0"
+    VERSION = "0.4.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -226,10 +240,12 @@ class GHEEstimator(BaseEstimator):
     - ``h_max`` (int, default path length // 8) – maximum lag in samples.
     - ``q`` (float, default 2) – positive moment order, e.g. 1 for absolute increments.
     - ``input_representation`` (default ``path``) – ``increments`` integrates first.
+    - ``center_increments`` (bool, default ``False``) – if ``True`` with ``increments``,
+      demean increments before integration so a constant offset does not create a linear drift.
     - ``flat_slope_tol`` – only zero is accepted; the old heuristic is removed.
     """
 
-    VERSION = "0.2.0"
+    VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec

@@ -129,3 +129,21 @@ def symmetric_percentile_cis(
         hi = float(np.quantile(samples, 1.0 - tail))
         out.append((alpha, lo, hi))
     return tuple(out)
+
+
+def basic_bootstrap_cis(
+    samples: np.ndarray, point: float, alphas: tuple[float, ...]
+) -> tuple[tuple[float, float, float], ...]:
+    """Basic (reverse-percentile / pivotal) bootstrap CIs: ``[2*point - q_hi, 2*point - q_lo]``."""
+    if samples.size == 0 or not np.isfinite(point):
+        return ()
+    out: list[tuple[float, float, float]] = []
+    p = float(point)
+    for alpha in sorted({float(a) for a in alphas}):
+        if not 0.0 < alpha < 1.0:
+            continue
+        tail = (1.0 - alpha) / 2.0
+        q_lo = float(np.quantile(samples, tail))
+        q_hi = float(np.quantile(samples, 1.0 - tail))
+        out.append((alpha, 2.0 * p - q_hi, 2.0 * p - q_lo))
+    return tuple(out)

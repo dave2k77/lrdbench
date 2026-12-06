@@ -627,3 +627,39 @@ def test_reporter_handles_none_uncertainty_value_in_html(tmp_path: Path) -> None
     html_text = Path(bundle.html_report_path or "").read_text(encoding="utf-8")
     assert "<td>NA</td>" in html_text
     assert "<td>0.925</td>" in html_text
+
+
+def test_reporter_stress_mode_without_pair_metrics_writes_contract_headers(tmp_path: Path) -> None:
+    import csv
+
+    from lrdbench.output_contract import PUBLIC_OUTPUT_CONTRACT, validate_output_contract
+
+    manifest = BenchmarkManifest(
+        manifest_id="report_stress_empty",
+        name="report stress empty",
+        mode=BenchmarkMode.STRESS_TEST,
+        source_spec={"type": "generator_grid"},
+    )
+    bundle = SimpleHtmlCsvReporter().build(
+        manifest,
+        MetricBundle(per_series=(), aggregate=()),
+        (),
+        report_spec=ReportSpec(
+            formats=("html", "csv"),
+            leaderboards=(),
+            export_root=str(tmp_path / "reports"),
+        ),
+        run_id="run_stress_empty",
+    )
+    tables = Path(bundle.summary_table_path or "").parent
+    run_dir = tables.parent
+
+    with (tables / "stress_metrics.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.reader(stream))
+    assert rows[0] == PUBLIC_OUTPUT_CONTRACT["required_columns"]["tables/stress_metrics.csv"]
+    non_raw_errors = [
+        err
+        for err in validate_output_contract(run_dir)
+        if not err.startswith("missing required file: raw/")
+    ]
+    assert non_raw_errors == []

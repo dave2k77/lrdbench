@@ -84,7 +84,11 @@ estimators:
       min_scale: 8
       max_scale: 512
       scale_ratio: 1.5
-      use_anis_lloyd_correction: true
+    variants:
+      - name: anis_lloyd
+        params: {use_anis_lloyd_correction: true}
+      - name: raw
+        params: {use_anis_lloyd_correction: false}
   - name: DFA
     family: temporal
     target_estimand: hurst_scaling_proxy

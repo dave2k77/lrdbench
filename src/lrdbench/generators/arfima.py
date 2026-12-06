@@ -19,7 +19,7 @@ class ARFIMAGenerator(BaseGenerator):
 
     @property
     def version(self) -> str:
-        return "0.2.0"
+        return "0.3.0"
 
     def generate(
         self,
@@ -32,8 +32,12 @@ class ARFIMAGenerator(BaseGenerator):
         n = int(params["n"])
         d = float(params["d"])
         sigma = float(params.get("sigma", 1.0))
+        p = int(params.get("p", 0))
+        q = int(params.get("q", 0))
+        if p != 0 or q != 0:
+            raise ValueError("ARFIMAGenerator supports only ARFIMA(0,d,0) (p=0, q=0)")
         rng = np.random.default_rng(seed)
-        method = str(params.get("method", "truncated_ma"))
+        method = str(params.get("method", "davies_harte"))
         x = simulate_arfima_zero_d_zero(n, d, rng, sigma=sigma, method=method)
         truth = TruthSpec(
             process_family="ARFIMA(0,d,0)",
@@ -42,7 +46,7 @@ class ARFIMAGenerator(BaseGenerator):
             target_value=d,
             notes="Stationary ARFIMA target; truncated_ma approximates its infinite filter."
             if method == "truncated_ma"
-            else "Exact stationary Gaussian covariance on the sampled grid.",
+            else f"Exact stationary Gaussian covariance on the sampled grid via {method}.",
         )
         additional_truths = (
             TruthSpec(

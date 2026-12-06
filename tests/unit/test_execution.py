@@ -63,3 +63,22 @@ def test_estimate_cache_key_differs_when_impl_version_changes() -> None:
     assert estimate_cache_key(r, e, impl_version="0.3.0") != estimate_cache_key(
         r, e, impl_version="0.4.0"
     )
+
+
+def test_estimate_cache_key_tracks_time_axis_sampling_rate_and_model_mtime(tmp_path) -> None:
+    from dataclasses import replace
+
+    r_base = _dummy_record("a", [0.0, 1.0, -1.0])
+    r_sr = replace(r_base, sampling_rate=250.0)
+    r_ta = replace(r_base, time_axis=np.array([0.0, 0.1, 0.2]))
+    e = _dummy_espec(name="DFA")
+    assert estimate_cache_key(r_base, e) != estimate_cache_key(r_sr, e)
+    assert estimate_cache_key(r_base, e) != estimate_cache_key(r_ta, e)
+
+    mpath = tmp_path / "model.pkl"
+    mpath.write_bytes(b"v1")
+    em = _dummy_espec(name="MLRandomForest", _trained_model_path=str(mpath))
+    k1 = estimate_cache_key(r_base, em)
+    mpath.write_bytes(b"v2_longer")
+    k2 = estimate_cache_key(r_base, em)
+    assert k1 != k2

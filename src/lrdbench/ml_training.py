@@ -127,7 +127,7 @@ def _materialize_training_records(
                 "ml_train_contam",
                 clean.record_id,
                 op_name,
-                tuple(sorted(op_params.items())),
+                tuple(canonical_parameter_items(op_params)),
             )
             rec = op.apply(
                 clean,
@@ -174,18 +174,24 @@ def prepare_data_driven_estimators(
 
     summaries: dict[str, Mapping[str, Any]] = {}
     paths: dict[str, Path] = {}
-    for estimator_name in requested:
-        matching_specs = [e for e in manifest.estimator_specs if _spec_base_name(e) == estimator_name]
-        params = dict(matching_specs[0].parameter_schema if matching_specs else {})
+    for espec in manifest.estimator_specs:
+        base_name = _spec_base_name(espec)
+        if base_name not in DATA_DRIVEN_ESTIMATORS:
+            continue
+        espec_params = dict(espec.parameter_schema)
+        if espec_params.get("model_path"):
+            continue
+        params = dict(espec_params)
         params.setdefault("_validation_fraction", spec.get("validation_fraction", 0.0))
-        if estimator_name in ("MLRandomForest", "MLSVR"):
-            path = model_dir / f"{estimator_name}.pkl"
-            summary = train_sklearn_model(estimator_name, records, params=params, artefact_path=path)
+        safe_stem = espec.name.replace("::", "__")
+        if base_name in ("MLRandomForest", "MLSVR"):
+            path = model_dir / f"{safe_stem}.pkl"
+            summary = train_sklearn_model(base_name, records, params=params, artefact_path=path)
         else:
-            path = model_dir / f"{estimator_name}.pt"
-            summary = train_torch_model(estimator_name, records, params=params, artefact_path=path)
-        paths[estimator_name] = path
-        summaries[estimator_name] = summary
+            path = model_dir / f"{safe_stem}.pt"
+            summary = train_torch_model(base_name, records, params=params, artefact_path=path)
+        paths[espec.name] = path
+        summaries[espec.name] = summary
 
     manifest_summary = {
         "run_id": run_id,
@@ -206,9 +212,8 @@ def prepare_data_driven_estimators(
     updated_specs: list[EstimatorSpec] = []
     for espec in manifest.estimator_specs:
         params = dict(espec.parameter_schema)
-        base = _spec_base_name(espec)
-        if base in paths:
-            params["_trained_model_path"] = str(paths[base].resolve())
+        if espec.name in paths:
+            params["_trained_model_path"] = str(paths[espec.name].resolve())
             params["_ml_training_summary_path"] = str((model_dir / "training_summary.json").resolve())
         updated_specs.append(replace(espec, parameter_schema=params))
     return replace(manifest, estimator_specs=tuple(updated_specs))

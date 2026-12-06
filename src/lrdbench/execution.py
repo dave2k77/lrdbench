@@ -6,9 +6,12 @@ directories you control (same trust model as arbitrary pickle files).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import pickle
+import tempfile
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -22,7 +25,7 @@ from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
 
 # Shared fitting/uncertainty behaviour changes invalidate estimates even when
 # the estimator's point-statistic implementation version has not changed.
-ESTIMATE_CACHE_VERSION = "2"
+ESTIMATE_CACHE_VERSION = "3"
 
 
 def collect_fit_jobs(
@@ -38,18 +41,39 @@ def collect_fit_jobs(
     return jobs
 
 
+def _model_file_signature(parameter_schema: Mapping[str, Any]) -> str:
+    raw_path = parameter_schema.get("_trained_model_path") or parameter_schema.get("model_path")
+    if not raw_path:
+        return ""
+    try:
+        st = Path(str(raw_path)).stat()
+    except OSError:
+        return f"missing:{raw_path}"
+    return f"{raw_path}:{st.st_size}:{st.st_mtime_ns}"
+
+
 def estimate_cache_key(
     record: SeriesRecord, espec: EstimatorSpec, *, impl_version: str = ""
 ) -> str:
     vh = hashlib.sha256(np.asarray(record.values, dtype=float).tobytes()).hexdigest()
+    th = (
+        hashlib.sha256(np.asarray(record.time_axis, dtype=float).tobytes()).hexdigest()
+        if record.time_axis is not None
+        else ""
+    )
+    sr = repr(record.sampling_rate)
     ev = str(espec.version or "")
     ps = json.dumps(dict(espec.parameter_schema), sort_keys=True, default=str)
+    model_sig = _model_file_signature(espec.parameter_schema)
     # ``target_estimand`` and ``impl_version`` are part of the key because the
     # estimator's *output* depends on both: spectral estimators return d or
     # H=d+0.5 depending on the declared estimand, and any change to estimator
     # code (tracked by the class ``VERSION``) must invalidate stale estimates.
     seed = record.provenance.seed if record.provenance is not None else None
-    raw = f"{ESTIMATE_CACHE_VERSION}|{record.record_id}|{espec.name}|{espec.target_estimand}|{ev}|{impl_version}|{ps}|{vh}|{seed}"
+    raw = (
+        f"{ESTIMATE_CACHE_VERSION}|{record.record_id}|{espec.name}|{espec.target_estimand}|"
+        f"{ev}|{impl_version}|{ps}|{vh}|{seed}|{sr}|{th}|{model_sig}"
+    )
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -80,10 +104,23 @@ def _try_load_estimate_cache(
 
 def _write_estimate_cache(path: Path, est: EstimateResult) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("wb") as f:
-        pickle.dump(est, f, protocol=pickle.HIGHEST_PROTOCOL)
-    tmp.replace(path)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            pickle.dump(est, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
+        raise
 
 
 def _parse_max_workers(raw: Any) -> int:

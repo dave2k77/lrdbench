@@ -61,11 +61,19 @@ def test_csv_series_index_loads_relative_path_and_drops_missing_values(tmp_path:
     manifest = _manifest(
         {
             "type": "csv_series_index",
-            "series": [{"path": "series.csv", "record_id": "csv_a", "value_column": "value"}],
+            "series": [
+                {
+                    "path": "series.csv",
+                    "record_id": "csv_a",
+                    "value_column": "value",
+                    "missing_policy": "drop",
+                }
+            ],
         }
     )
 
-    records = load_observational_records(manifest, base_dir=tmp_path, global_seed=17)
+    with pytest.warns(RuntimeWarning, match="interior missing sample"):
+        records = load_observational_records(manifest, base_dir=tmp_path, global_seed=17)
 
     assert len(records) == 1
     rec = records[0]
@@ -110,6 +118,7 @@ def test_csv_series_index_loads_time_axis_sampling_rate_metadata_and_file_hash(
                     "value_column": "value",
                     "time_column": "time",
                     "sampling_rate": 10.0,
+                    "missing_policy": "drop",
                     "metadata": {
                         "subject": "sub-01",
                         "session": "ses-01",
@@ -121,7 +130,8 @@ def test_csv_series_index_loads_time_axis_sampling_rate_metadata_and_file_hash(
         }
     )
 
-    records = load_observational_records(manifest, base_dir=tmp_path, global_seed=17)
+    with pytest.warns(RuntimeWarning):
+        records = load_observational_records(manifest, base_dir=tmp_path, global_seed=17)
 
     rec = records[0]
     assert rec.values.tolist() == [1.0, 3.0, 4.0]
@@ -150,10 +160,15 @@ def test_csv_series_index_loads_time_axis_sampling_rate_metadata_and_file_hash(
         "original_sample_count": 4,
         "retained_sample_count": 3,
         "missing_sample_count": 1,
+        "interior_missing_count": 1,
         "missing_fraction": 0.25,
         "duration": 0.3,
         "time_start": 0.0,
         "time_end": 0.3,
+        "is_monotonic_time": True,
+        "is_uniformly_sampled": False,
+        "dt_median": pytest.approx(0.15),
+        "dt_max_rel_dev": pytest.approx(1.0 / 3.0),
         "value_min": 1.0,
         "value_max": 4.0,
         "value_mean": pytest.approx(8.0 / 3.0),
@@ -174,12 +189,14 @@ def test_csv_result_store_exports_observational_qc_columns(tmp_path: Path) -> No
                     "value_column": "value",
                     "time_column": "time",
                     "sampling_rate": 10.0,
+                    "missing_policy": "drop",
                     "metadata": {"subject": "sub-01"},
                 }
             ],
         }
     )
-    records = load_observational_records(manifest, base_dir=tmp_path, global_seed=17)
+    with pytest.warns(RuntimeWarning):
+        records = load_observational_records(manifest, base_dir=tmp_path, global_seed=17)
     store = CsvResultStore(tmp_path / "results")
 
     store.write_records(records)
@@ -279,12 +296,40 @@ def test_csv_series_index_rejects_too_few_finite_values(tmp_path: Path) -> None:
     manifest = _manifest(
         {
             "type": "csv_series_index",
-            "series": [{"path": "too_short.csv", "record_id": "too_short"}],
+            "series": [{"path": "too_short.csv", "record_id": "too_short", "missing_policy": "drop"}],
         }
     )
 
     with pytest.raises(ValueError, match="at least two finite samples"):
         load_observational_records(manifest, base_dir=tmp_path, global_seed=1)
+
+
+def test_csv_series_index_defaults_to_missing_policy_error_and_warns_non_monotonic(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "missing_default.csv"
+    csv_path.write_text("time,value\n0.0,1.0\n0.1,\n0.2,2.0\n", encoding="utf-8")
+    manifest_default = _manifest(
+        {
+            "type": "csv_series_index",
+            "series": [{"path": "missing_default.csv", "record_id": "missing_def", "time_column": "time"}],
+        }
+    )
+    with pytest.raises(ValueError, match="missing_policy='error'"):
+        load_observational_records(manifest_default, base_dir=tmp_path, global_seed=17)
+
+    non_mono_path = tmp_path / "nonmono.csv"
+    non_mono_path.write_text("time,value\n0.0,1.0\n0.3,2.0\n0.2,3.0\n", encoding="utf-8")
+    manifest_nonmono = _manifest(
+        {
+            "type": "csv_series_index",
+            "series": [{"path": "nonmono.csv", "record_id": "nm", "time_column": "time"}],
+        }
+    )
+    with pytest.warns(RuntimeWarning, match="non-monotonic or non-uniform"):
+        recs = load_observational_records(manifest_nonmono, base_dir=tmp_path, global_seed=17)
+    assert recs[0].annotations["qc"]["is_monotonic_time"] is False
+    assert recs[0].annotations["qc"]["is_uniformly_sampled"] is False
 
 
 def test_unknown_observational_source_type_is_rejected() -> None:

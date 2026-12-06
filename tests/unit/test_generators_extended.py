@@ -151,8 +151,38 @@ def test_mrw_signal_parameter_validation() -> None:
         simulate_mrw(32, 0.6, rng, lambda2=-0.1)
 
 
-def test_fou_signal_parameter_validation() -> None:
+def test_fou_signal_parameter_validation_and_stationary_no_demeaning() -> None:
     rng = np.random.default_rng(1)
 
     with pytest.raises(ValueError, match="theta"):
         simulate_fou(32, 0.6, 0.0, rng)
+    with pytest.raises(ValueError, match="sigma"):
+        simulate_fou(32, 0.6, 0.2, rng, sigma=0.0)
+    # Without post-burnin sample demeaning, individual realizations have nonzero sample mean.
+    out = simulate_fou(64, 0.7, 0.1, np.random.default_rng(42))
+    assert abs(float(np.mean(out))) > 1e-6
+
+
+def test_nonstationary_lrd_rejects_method_and_nonstationary_ar_phi() -> None:
+    gen = NonstationaryLRDGenerator()
+    with pytest.raises(ValueError, match="arfima_method"):
+        gen.generate(
+            record_id="bad_m",
+            params={"case": "pure_lrd", "H": 0.7, "n": 64, "method": "cholesky"},
+            seed=1,
+            manifest_id="m",
+        )
+    with pytest.raises(ValueError, match="ar_phi"):
+        gen.generate(
+            record_id="bad_phi",
+            params={"case": "pure_short", "H": 0.7, "n": 64, "ar_phi": 1.0},
+            seed=1,
+            manifest_id="m",
+        )
+    rec = gen.generate(
+        record_id="ok_arfima",
+        params={"case": "pure_lrd", "H": 0.7, "n": 64, "arfima_method": "cholesky"},
+        seed=1,
+        manifest_id="m",
+    )
+    assert rec.annotations["arfima_method"] == "cholesky"

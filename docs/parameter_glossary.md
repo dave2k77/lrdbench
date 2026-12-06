@@ -21,14 +21,16 @@ Applies to: RS, DFA, DMA, AbsoluteMoment, Variance, VarianceResidual.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `n_bootstrap` | int | 200 | Number of bootstrap replicates for confidence intervals. Set to 0 to skip bootstrap CIs. |
+| `n_bootstrap` | int | 200 if `supports_ci`, else 0 | Number of bootstrap replicates for confidence intervals. Set to 0 to skip bootstrap CIs. |
 | `bootstrap_block_len` | int | `max(4, n//10)` | Block length in samples for the circular block bootstrap. |
-| `ci_levels` | list[float] | `[0.95]` | Nominal coverage levels for symmetric percentile intervals. |
+| `ci_method` | str | `"percentile"` | `"percentile"`, `"basic"`, or (`GPH` only) `"asymptotic"`. |
+| `ci_levels` | list[float] | `[0.95]` | Nominal coverage levels for confidence intervals. |
 | `min_scale` | int | varies | Minimum block size or scale (in samples) for RS, DFA, DMA, and aggregation estimators. RS defaults to 8. |
-| `max_scale` | int | varies | Maximum block size or scale (in samples). RS defaults to `n//2` so each fitted scale has at least two subseries. |
+| `max_scale` | int | varies | Maximum block size or scale (in samples). RS defaults to `n//2`; DFA/DMA/VarianceResidual default to `n//4`; `Variance` and `AbsoluteMoment` default to `max(min_scale*4, n//10)` (capped at `n//2`, matching Taqqu et al. 1995 block counts). |
 | `detrend_order` | int | 1 | Polynomial detrending order for DFA and VarianceResidual. |
-| `scale_ratio` | float | 1.5 | Geometric spacing factor between consecutive aggregation scales. |
-| `use_anis_lloyd_correction` | bool | `False` | *(RS only)* Divide each scale's average R/S value by the Anis-Lloyd white-noise expectation before fitting the slope. |
+| `alignment` | str | `"backward"` | *(DMA only)* `"backward"` (causal trailing window) or `"centered"` (symmetric zero-phase odd window, Gu & Zhou 2010). |
+| `scale_ratio` | float | 1.5 | Geometric spacing factor for `RS`, `AbsoluteMoment`, `Variance`, and `VarianceResidual` (`DFA` and `DMA` use a fixed internal ratio of `1.25`). |
+| `use_anis_lloyd_correction` | bool | `False` | *(RS only)* Divide each scale's average R/S value by the Gaussian white-noise (`H = 0.5`) Anis-Lloyd expectation before fitting the slope and adding `0.5`. Calibrated for the `H = 0.5` null; introduces roughly `-0.05` to `-0.11` downward bias for `H >= 0.70` (Weron 2002). |
 
 ## Spectral estimators {#spectral-estimators-gph-periodogram-whittlemle-modifiedlocalwhittle}
 
@@ -65,6 +67,7 @@ method-specific coverage calibration under long memory.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `input_representation` | str | `"path"` | `"path"` or `"increments"`; declare explicitly in research manifests. |
+| `center_increments` | bool | `False` | If `True` with `increments`, demean increments prior to integration so a constant offset does not produce a linear drift. |
 | `k_max` | int | `max(8, min(64, n//8))` | Maximum lag / block size for Higuchi curve-length calculation. |
 | `n_scales` | int | 16 | Number of geometrically spaced lags for GHE. |
 | `h_min` | int | 1 | Minimum lag for GHE. |
@@ -99,8 +102,8 @@ Applies to: WaveletOLS, WaveletAbryVeitch, WaveletBardet, WaveletJensen, Wavelet
 | `ci_levels` | list[float] | `[0.95]` | Nominal coverage levels. |
 | `wavelet` | str | `"db4"` | Wavelet family passed to `pywt.wavedec`. |
 | `j_drop_high` | int | AbryVeitch: 2; OLS/Bardet/Whittle: 1 | Number of finest (highest-frequency) levels removed. |
-| `j_drop_low` | int | AbryVeitch/Bardet: 2; OLS/Whittle: 1 | Number of coarsest (lowest-frequency) levels removed. |
-| `fine_band`, `coarse_band` | pair[int, int] | `[2, 4]`, `[4, 6]` | Jensen level bands. |
+| `j_drop_low` | int | Bardet: 2; OLS/Whittle: 1; AbryVeitch: 0 | Number of coarsest (lowest-frequency) levels removed. |
+| `fine_band`, `coarse_band` | pair[int, int] | `[2, 4]`, `[4, 6]` | Heuristic two-band extrapolation octave bounds for `WaveletJensen`. |
 
 Maximum DWT depth is computed from record length and the wavelet filter. `max_level` is not
 a consumed estimator parameter. At least three retained detail levels are required by the
@@ -124,8 +127,8 @@ Applies to: MLRandomForest, MLSVR, MLCNN, MLLSTM.
 | `conv1_channels` | int | 16 | *(MLCNN)* First convolution channel count. |
 | `conv2_channels` | int | 32 | *(MLCNN)* Second convolution channel count. |
 | `hidden_size` | int | 32 | *(MLLSTM)* LSTM hidden size per layer. |
-| `num_layers` | int | 1 | *(MLLSTM)* Number of stacked LSTM layers. Values >1 trigger inter-layer dropout. |
-| `dropout` | float | 0.2 | *(MLCNN, MLLSTM)* Dropout probability applied after conv/LSTM layers and in the MLP head. Set to `0.0` to disable (LSTM will still use 0.2 when `num_layers > 1` because the implementation uses a fallback at that setting). |
+| `num_layers` | int | 1 | *(MLLSTM)* Number of stacked LSTM layers. Values >1 trigger inter-layer dropout unless `dropout: 0.0` is explicitly configured. |
+| `dropout` | float | `0.2` (CNN / multi-layer LSTM default) | *(MLCNN, MLLSTM)* Dropout probability applied after conv/LSTM layers and in the MLP head. Explicit `dropout: 0.0` is respected for all layer counts; multi-layer LSTM defaults to `0.2` only when `dropout` is omitted. |
 | `learning_rate` | float | 0.001 | *(MLCNN, MLLSTM)* Adam learning rate. |
 | `weight_decay` | float | 1e-4 | *(MLCNN, MLLSTM)* Adam weight-decay (L2 regularization). |
 | `batch_size` | int | 16 | *(MLCNN, MLLSTM)* Training mini-batch size. |
@@ -139,8 +142,8 @@ Applies to: PeriodogramBeta, ACFDecay.
 |-----------|------|---------|-------------|
 | `m` | int | `n^0.5` | *(PeriodogramBeta)* Number of low-frequency Fourier frequencies for the slope fit. |
 | `taper` | str | `"none"` | *(PeriodogramBeta)* Spectral taper (`"none"` or `"cosine"`). |
-| `max_lag` | int | automatic, capped at `n//4` | *(ACFDecay)* Automatic fitting stops before the first ACF value below `rho_floor`. An explicit cap instead retains positive ACF values above `1e-6` within that cap. |
-| `rho_floor` | float | 0.1 | *(ACFDecay)* Threshold used to end the automatic leading ACF band; an explicit `max_lag` overrides this stopping rule. |
+| `max_lag` | int | automatic, capped at `n//4` | *(ACFDecay)* Maximum lag bound (`min(max_lag, n-1)`). Uses unbiased finite-sample ACF `n/(n-k)` scaling and stops at the first lag where `acf[k] <= max(rho_floor, 0)`, even when `max_lag` is supplied. Identifiable range is roughly `tau0 in [2, n/20]`. |
+| `rho_floor` | float | 0.1 | *(ACFDecay)* Threshold ending the contiguous leading ACF band; applies both with automatic and explicit `max_lag`. |
 | `n_bootstrap`, `bootstrap_block_len`, `ci_levels` | | | Shared block-bootstrap CI parameters (see temporal estimators). |
 
 ## LRD discriminators {#lrd-discriminators-thresholdhurst-lowfreqspectral-scalecrossover-icmodelselect}
@@ -153,11 +156,17 @@ All target `lrd_class` and emit a `[0, 1]` score.
 |-----------|------|---------|-------------|
 | `base` | str | `"dfa"` | *(ThresholdHurst)* Underlying Hurst estimator: `"dfa"`, `"gph"`, or `"rs"`. |
 | `h0` | float | 0.55 | *(ThresholdHurst, ScaleCrossover)* Logistic decision centre on the Hurst / large-scale-slope axis. |
-| `width` | float | 0.05 | Logistic scale. |
-| `m_power` | float | 0.45 | *(LowFreqSpectral)* Low-frequency bandwidth as `m = n^m_power`. |
+| `width` | float | ThresholdHurst / LowFreqSpectral: 0.05; ScaleCrossover: 0.06 | Logistic scale. |
+| `m_power` | float | 0.45 | *(LowFreqSpectral)* Low-frequency bandwidth as `m = max(8, int(n^m_power))`. |
 | `d0` | float | 0.075 | *(LowFreqSpectral)* Logistic centre on the memory-parameter axis. |
-| `ar_orders` | list[int] | `[1, 2]` | *(ICModelSelect)* Short-memory AR orders compared against ARFIMA(0,d,0). |
+| `ar_orders` | list[int] | `[0, 1, 2]` | *(ICModelSelect)* Short-memory AR orders compared against ARFIMA(0,d,0) via Whittle BIC (includes `p = 0` white noise). |
 | `scale` | float | 4.0 | *(ICModelSelect)* Logistic scale on the ΔBIC axis. |
+
+## Generator & contamination options
+
+- `ARFIMA` `method`: `"davies_harte"` (default $O(n \log n)$ exact stationary Gaussian sampling), `"cholesky"` ($O(n^3)$ exact), or `"truncated_ma"` (legacy finite-MA approximation). Supports only `p = 0, q = 0`.
+- `fOU` `method`: `"euler"`/`"discrete"` (default discrete AR(1)-filtered fGn without post-burnin sample demeaning) or `"exact_continuous"` (Cheridito, Kawaguchi & Maejima 2003 exact stationary Gaussian covariance). Large-scale covariance decays algebraically ($\sim k^{2H-2}$ for $H \neq 0.5$), causing a scale-dependent crossover around $\tau = 1/(\theta \, dt)$.
+- `heavy_tail_noise` `normalization` & `center`: `"realized_std"` (default, preserving realized noise-to-signal scale) or `"theoretical_std"` (requiring `df > 2`, normalizing by $\sqrt{\mathrm{df}/(\mathrm{df}-2)}$); optional `center: true` subtracts the sample noise mean before scaling.
 
 ## Execution block
 

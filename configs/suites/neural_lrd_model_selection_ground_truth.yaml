@@ -81,7 +81,7 @@ estimators:
     target_estimand: lrd_class
     supports_ci: true
     params:
-      ar_orders: [1, 2]
+      ar_orders: [0, 1, 2]
       scale: 4.0
       n_bootstrap: 100
       ci_levels: [0.95]

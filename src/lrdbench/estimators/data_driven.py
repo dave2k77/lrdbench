@@ -49,41 +49,39 @@ def standardize_series(values: np.ndarray) -> np.ndarray:
 
 
 def fixed_length_sequence(values: np.ndarray, *, length: int) -> np.ndarray:
-    """Coerce a series to exactly ``length`` samples while preserving its scaling.
+    """Coerce a series of length ``>= length`` to ``length`` samples preserving scaling.
 
-    Long-range dependence is a *scaling* property, so the resampling operator must not
-    distort it. Linear interpolation onto a different grid acts as an (uncontrolled)
-    low-pass filter and biases the apparent Hurst exponent, so it is avoided for the
-    common downsampling case.
+    Long-range dependence is a *scaling* property, so resampling must not introduce
+    low-pass interpolation attenuation or discard series tails.
 
     - ``n == length``: returned unchanged (after cleaning/standardisation).
-    - ``n > length`` (downsampling): **non-overlapping block-mean aggregation** by the
-      integer factor ``n // length``. This is the same coarse-graining used by the
-      aggregated-variance Hurst estimator and preserves the self-similar scaling of the
-      process (a factor of 1 degenerates to a contiguous crop, which is exact). At most
-      ``factor - 1`` trailing samples are dropped.
-    - ``n < length`` (upsampling): linear interpolation. Upsampling cannot manufacture
-      fine-scale detail, but interpolation preserves the low-frequency content that
-      governs ``H``; this branch is only reached for series shorter than the model's
-      input length, which the suites avoid.
+    - ``n > length`` (downsampling): exact step-integral bin averaging across the full
+      ``[0, n]`` span divided into ``length`` equal-width intervals. When ``n`` is an
+      exact multiple of ``length``, this equals block-mean aggregation
+      ``x.reshape(length, n // length).mean(axis=1)``.
+    - ``n < length``: returns an empty ``float32`` array rather than manufacturing
+      sub-sample detail via linear upsampling.
 
-    The output is standardised (mean 0, unit variance) so the network sees a consistent
-    amplitude regardless of the aggregation factor; standardisation is affine and does
-    not change ``H``.
+    The output is standardised (mean 0, unit variance).
     """
     target = int(length)
     if target < 8:
         raise ValueError("sequence_length must be >= 8")
     x = _as_clean_1d(values)
-    if x.size == 0:
+    n_in = int(x.size)
+    if n_in == 0 or n_in < target:
         return np.asarray([], dtype=np.float32)
-    if x.size > target:
-        factor = x.size // target
-        x = x[: target * factor].reshape(target, factor).mean(axis=1)
-    elif x.size < target:
-        src = np.linspace(0.0, 1.0, num=x.size)
-        dst = np.linspace(0.0, 1.0, num=target)
-        x = np.interp(dst, src, x)
+    if n_in > target:
+        if n_in % target == 0:
+            factor = n_in // target
+            x = x.reshape(target, factor).mean(axis=1)
+        else:
+            csum = np.concatenate((np.zeros(1, dtype=float), np.cumsum(x, dtype=float)))
+            edges = np.linspace(0.0, float(n_in), num=target + 1)
+            k = np.floor(edges).astype(int)
+            k_safe = np.minimum(k, n_in - 1)
+            integrals = csum[k] + (edges - k) * x[k_safe]
+            x = (integrals[1:] - integrals[:-1]) * (float(target) / float(n_in))
     return standardize_series(x).astype(np.float32)
 
 
@@ -97,9 +95,6 @@ def feature_vector(values: np.ndarray, *, max_lag: int = 16) -> np.ndarray:
     abs_x = np.abs(x)
     qs = np.quantile(x, [0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99])
     base = [
-        float(n),
-        float(np.mean(x)),
-        float(np.std(x)),
         float(np.mean(abs_x)),
         float(np.std(abs_x)),
         float(np.mean(dx)) if dx.size else 0.0,
@@ -224,7 +219,7 @@ def _dependency_failure(
 
 
 class _SklearnEstimator(BaseEstimator):
-    VERSION = "0.1.0"
+    VERSION = "0.2.0"
     MODEL_KIND = ""
 
     def __init__(self, spec: EstimatorSpec) -> None:
@@ -302,7 +297,7 @@ class _SklearnEstimator(BaseEstimator):
                 diagnostics={
                     "model_kind": self.MODEL_KIND,
                     "model_path": str(model_path),
-                    "feature_version": "0.1.0",
+                    "feature_version": "0.2.0",
                     "training_summary": training_summary,
                 },
                 estimator_version=self.VERSION,
@@ -328,7 +323,7 @@ class MLSVREstimator(_SklearnEstimator):
 
 
 class _TorchSequenceEstimator(BaseEstimator):
-    VERSION = "0.1.0"
+    VERSION = "0.2.0"
     MODEL_KIND = ""
 
     def __init__(self, spec: EstimatorSpec) -> None:
@@ -363,7 +358,28 @@ class _TorchSequenceEstimator(BaseEstimator):
             model, seq_len, arch_cfg, training_summary = _cached_torch_model(
                 str(model_path), mtime_ns
             )
-            x = fixed_length_sequence(record.values, length=seq_len)
+            cleaned = _as_clean_1d(record.values)
+            if cleaned.size == 0:
+                return EstimateResult(
+                    record_id=record.record_id,
+                    estimator_name=self._spec.name,
+                    point=None,
+                    runtime_seconds=time.perf_counter() - t0,
+                    valid=False,
+                    failure_reason="insufficient_signal_for_data_driven_sequence",
+                    estimator_version=self.VERSION,
+                )
+            if cleaned.size < seq_len:
+                return EstimateResult(
+                    record_id=record.record_id,
+                    estimator_name=self._spec.name,
+                    point=None,
+                    runtime_seconds=time.perf_counter() - t0,
+                    valid=False,
+                    failure_reason=f"series_shorter_than_sequence_length:n={cleaned.size}<{seq_len}",
+                    estimator_version=self.VERSION,
+                )
+            x = fixed_length_sequence(cleaned, length=seq_len)
             if x.size == 0:
                 return EstimateResult(
                     record_id=record.record_id,
@@ -464,9 +480,10 @@ def _build_torch_model(
     if kind == "lstm":
         hidden_size = int(_cfg.get("hidden_size", 32))
         num_layers = int(_cfg.get("num_layers", 1))
-        dropout = float(_cfg.get("dropout", 0.2))
-        if num_layers > 1 and dropout == 0.0:
-            dropout = 0.2
+        if "dropout" in _cfg and _cfg["dropout"] is not None:
+            dropout = float(_cfg["dropout"])
+        else:
+            dropout = 0.2 if num_layers > 1 else 0.0
 
         class LSTMRegressor(nn.Module):
             def __init__(self) -> None:

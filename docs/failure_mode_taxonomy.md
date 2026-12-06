@@ -5,14 +5,14 @@ suites without over-interpreting estimator-specific error strings.
 
 | Code | Meaning | Typical source | Public interpretation |
 | --- | --- | --- | --- |
-| `insufficient_signal` | The estimator did not have enough usable data or scale support. | `insufficient_signal_for_*` failure reasons. | Treat as a validity failure, not as evidence against LRD in the record. |
+| `insufficient_signal` | The estimator did not have enough usable data or scale support. | `insufficient_signal_for_*` and `series_shorter_than_*` failure reasons. | Treat as a validity failure, not as evidence against LRD in the record. |
 | `estimator_exception` | The estimator raised an exception that was captured as an invalid estimate. | `exception:<type>:<message>` failure reasons. | Treat as implementation or numerical fragility that needs inspection. |
 | `missing_uncertainty` | A point estimate exists, but requested intervals were unavailable. | Failure-summary exports when coverage or CI metrics are requested. | Accuracy metrics may still be usable; coverage and CI-width metrics are incomplete. |
-| `invalid_fit` | The estimator returned no admissible point estimate for another reason. | Unknown or uncategorised failure reason. | Treat as an invalid estimate and inspect raw diagnostics before drawing conclusions. |
+| `invalid_fit` | The estimator returned no admissible point estimate for another reason. | Explicit dependency/model/domain failures (`acf_has_no_finite_decay_timescale`, `missing_optional_dependency:*`, `missing_trained_model_path`, `non_finite_prediction`, `input_representation_must_be_*`, etc.) or uncategorised reasons. | Treat as an invalid estimate and inspect raw diagnostics before drawing conclusions. |
 
-The taxonomy is intentionally coarse. Estimator-specific `failure_reason` values remain available in
-raw estimate exports for debugging, while summary tables should use these categories when grouping
-failure rates.
+The taxonomy helper (`lrdbench.failure_modes.classify_failure_reason`) provides this canonical
+classification alongside aggregate invalid/missing counters in `tables/failures.csv`;
+estimator-specific `failure_reason` strings remain in raw outputs and `EstimateResult.failure_reason`.
 
 ## Reporting Rules
 

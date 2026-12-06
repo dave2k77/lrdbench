@@ -32,9 +32,19 @@ $$
 
 where $\widehat{C}$ is empirical coverage and $c$ is the requested nominal level.
 
-Balanced-global rows use `stratum_json` equal to `{"level": "balanced_global"}`. They are computed
-as the mean of available stratum-level aggregate rows, so each represented stratum contributes
-equally regardless of how many records it contains.
+Balanced-global rows use `stratum_json` equal to `{"level": "balanced_global"}`. For linear metrics
+they are computed as the arithmetic mean of available stratum-level aggregate rows; for `rmse` they
+pool quadratically across strata ($\sqrt{\frac{1}{S}\sum_{s=1}^S \mathrm{RMSE}_s^2}$, metadata
+`aggregation=rms_over_strata`), so each represented stratum contributes equally to mean squared error
+regardless of how many records it contains.
+
+Disagreement metrics (`cross_estimator_dispersion`, `pairwise_estimator_disagreement`, and
+`family_level_disagreement`) are computed strictly within compatible `target_estimand` groups rather
+than comparing incompatible quantities (such as `hurst_scaling_proxy` and `timescale_tau`). False-positive
+exceedance metrics (`false_positive_lrd_rate` and `persistence_exceedance_rate`) apply default
+thresholds `(threshold, null_max)` of `(0.6, 0.5)` for `hurst_scaling_proxy`, `(0.1, 0.0)` for
+`long_memory_parameter`, and `(0.2, 0.0)` for `spectral_exponent_beta`, and skip non-LRD estimands
+unless explicit thresholds are supplied.
 
 Missing metric values are skipped during aggregation. This makes `validity_rate`, `failures.csv`,
 and raw estimate exports necessary companions to accuracy summaries.
@@ -56,7 +66,10 @@ intervals. If an interval is missing, the corresponding metric row has `value=nu
 
 Public coverage is conditional on valid points and available finite ordered intervals. Report
 `ci_availability` and `validity_rate` alongside it. Estimator intervals are not automatically benchmark-level confidence intervals. They describe the
-estimator's uncertainty output for one fitted record.
+estimator's uncertainty output for one fitted record. Bundled circular block-bootstrap intervals record
+`bootstrap_calibration="not_established_under_lrd"`; `ci_method` supports `"percentile"` (default),
+`"basic"`, and (for `GPH`) `"asymptotic"` (finite-$m$ normal approximation). Setting
+`supports_ci: false` defaults `n_bootstrap` to `0` unless overridden explicitly.
 
 ## Benchmark Uncertainty
 
@@ -68,10 +81,12 @@ Supported outputs:
 - `aggregate_bootstrap` with `aggregation=bootstrap_within_stratum`: bootstrap interval for a
   metric within one stratum using per-series metric rows.
 - `aggregate_bootstrap` with `aggregation=bootstrap_over_strata`: bootstrap interval for a
-  balanced-global summary using stratum aggregate rows.
+  balanced-global summary using stratum aggregate rows (using quadratic RMS pooling for `rmse`).
 - `paired_bootstrap_difference` with `aggregation=paired_bootstrap_within_stratum`: bootstrap
-  interval for the mean paired difference between two estimators on records where both have a
-  value for the same metric.
+  interval for the paired metric difference on complete per-record pairs (evaluating
+  $\mathrm{RMSE}_A - \mathrm{RMSE}_B$ inside each resample rather than mean MSE difference).
+- `paired_bootstrap_difference` with `aggregation=paired_bootstrap_over_strata`: bootstrap
+  interval for the `balanced_global` paired difference across complete stratum-level pairs.
 
 Benchmark uncertainty rows are exported to `tables/benchmark_uncertainty.csv` and to
 `raw/metrics.csv` with `scope=uncertainty`.
@@ -136,4 +151,7 @@ Stress-test mode supports degradation and robustness claims relative to clean an
 synthetic records. Stress results depend on contamination design and severity.
 
 Observational mode supports stability and sensitivity claims only. It does not support truth-based
-accuracy, coverage, or false-positive LRD claims.
+accuracy, coverage, or false-positive LRD claims. By default (`preprocessing.sensitivity_mode: perturbations`),
+`preprocessing_sensitivity` evaluates the mean absolute point-estimate shift across three truth-free
+perturbations (`linear_detrend`, `winsorize_1pct`, and `edge_trim_5pct`); `sensitivity_mode: scale`
+remains available for legacy finite-difference scaling (`(1 + sensitivity_eps) * x`).

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from lrdbench.contaminations._common import contamination_severity_label
 from lrdbench.contaminations.heavy_tail import HeavyTailNoiseContamination
-from lrdbench.contaminations.level_shift import LevelShiftContamination
+from lrdbench.contaminations.level_shift import LevelShiftContamination, StepChangeContamination
 from lrdbench.contaminations.outliers import OutliersContamination
 from lrdbench.contaminations.polynomial import PolynomialTrendContamination
 from lrdbench.enums import SourceType
@@ -121,3 +122,45 @@ def test_heavy_tail_noise_adds_scaled_finite_noise_with_alpha_alias() -> None:
         np.std(rec.values)
     )
     _assert_contamination_metadata(out, name="heavy_tail_noise", family="heavy_tail")
+
+
+def test_heavy_tail_noise_theoretical_std_and_validation() -> None:
+    rec = _record(np.sin(np.linspace(0.0, 8.0 * np.pi, 512)))
+    out = HeavyTailNoiseContamination().apply(
+        rec,
+        params={"df": 4.0, "scale": 0.5, "normalization": "theoretical_std", "center": True},
+        seed=123,
+        manifest_id="m",
+        new_record_id="heavy_theo",
+    )
+    assert np.isfinite(out.values).all()
+    with pytest.raises(ValueError, match="df > 2"):
+        HeavyTailNoiseContamination().apply(
+            rec,
+            params={"df": 2.0, "scale": 0.5, "normalization": "theoretical_std"},
+            seed=123,
+            manifest_id="m",
+            new_record_id="bad_df",
+        )
+    with pytest.raises(ValueError, match="df > 0"):
+        HeavyTailNoiseContamination().apply(
+            rec,
+            params={"df": 0.0, "scale": 0.5},
+            seed=123,
+            manifest_id="m",
+            new_record_id="zero_df",
+        )
+
+
+def test_polynomial_trend_and_step_change_validation() -> None:
+    rec = _record(np.arange(64, dtype=float))
+    with pytest.raises(ValueError, match="order"):
+        PolynomialTrendContamination().apply(
+            rec, params={"order": 0, "strength": 1.0}, seed=1, manifest_id="m", new_record_id="p"
+        )
+    const_rec = _record(np.ones(32, dtype=float))
+    step_out = StepChangeContamination().apply(
+        const_rec, params={"shift": 2.0, "position": 0.5}, seed=1, manifest_id="m", new_record_id="s"
+    )
+    assert np.allclose(step_out.values[:16], 1.0)
+    assert np.allclose(step_out.values[16:], 1.0 + 2e-12)

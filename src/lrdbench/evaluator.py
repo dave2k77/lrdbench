@@ -86,16 +86,29 @@ def _ci_interval(est: EstimateResult, alpha: float) -> tuple[float, float] | Non
     return None
 
 
-def _default_false_positive_threshold(target_estimand: str) -> float:
+def _default_false_positive_threshold(target_estimand: str) -> float | None:
     if target_estimand == "long_memory_parameter":
         return 0.1
-    return 0.6
+    if target_estimand == "spectral_exponent_beta":
+        return 0.2
+    if target_estimand == "hurst_scaling_proxy":
+        return 0.6
+    return None
 
 
-def _default_false_positive_null_max(target_estimand: str) -> float:
-    if target_estimand == "long_memory_parameter":
+def _default_false_positive_null_max(target_estimand: str) -> float | None:
+    if target_estimand in {"long_memory_parameter", "spectral_exponent_beta"}:
         return 0.0
-    return 0.5
+    if target_estimand == "hurst_scaling_proxy":
+        return 0.5
+    return None
+
+
+def _pool_stratum_metric_values(metric_name: str, values: np.ndarray | Sequence[float]) -> float:
+    arr = np.asarray(values, dtype=float)
+    if metric_name == "rmse":
+        return float(np.sqrt(np.mean(arr * arr)))
+    return float(np.mean(arr))
 
 
 CLASSIFICATION_ESTIMANDS = frozenset({"lrd_class"})
@@ -729,18 +742,14 @@ class GroundTruthEvaluator(BaseEvaluator):
             if not est.valid or est.point is None:
                 return rows
             params = dict(ms.parameters)
-            threshold = float(
-                params.get(
-                    "threshold",
-                    _default_false_positive_threshold(estimator_spec.target_estimand),
-                )
-            )
-            null_max = float(
-                params.get(
-                    "null_max",
-                    _default_false_positive_null_max(estimator_spec.target_estimand),
-                )
-            )
+            default_threshold = _default_false_positive_threshold(estimator_spec.target_estimand)
+            default_null_max = _default_false_positive_null_max(estimator_spec.target_estimand)
+            raw_threshold = params.get("threshold", default_threshold)
+            raw_null_max = params.get("null_max", default_null_max)
+            if raw_threshold is None or raw_null_max is None:
+                return rows
+            threshold = float(raw_threshold)
+            null_max = float(raw_null_max)
             if float(truth.target_value) > null_max:
                 return rows
             val = 1.0 if float(est.point) >= threshold else 0.0
@@ -800,114 +809,122 @@ class GroundTruthEvaluator(BaseEvaluator):
         if not requested:
             return []
 
-        valid: list[tuple[EstimatorSpec, float]] = []
-        missing: list[str] = []
-        for es in estimator_specs:
-            point = _valid_point(idx.get((record.record_id, es.name)))
-            if point is None:
-                missing.append(es.name)
-            else:
-                valid.append((es, point))
-
         min_estimators = min(
             int(dict(ms.parameters).get("min_estimators", 2)) for ms in requested.values()
         )
-        if len(valid) < min_estimators:
-            return []
+        specs_by_estimand: dict[str, list[EstimatorSpec]] = defaultdict(list)
+        for es in estimator_specs:
+            specs_by_estimand[es.target_estimand].append(es)
+        multi_estimand = len(specs_by_estimand) > 1
 
         rows: list[MetricValue] = []
-        meta_base: dict[str, Any] = {
-            "stratum_key": sk,
-            "n_estimators": len(valid),
-            "estimator_names": tuple(es.name for es, _ in valid),
-            "estimator_families": tuple(es.family for es, _ in valid),
-        }
-        if missing:
-            meta_base["missing_estimator_names"] = tuple(missing)
+        for target_estimand, group_specs in specs_by_estimand.items():
+            valid: list[tuple[EstimatorSpec, float]] = []
+            missing: list[str] = []
+            for es in group_specs:
+                point = _valid_point(idx.get((record.record_id, es.name)))
+                if point is None:
+                    missing.append(es.name)
+                else:
+                    valid.append((es, point))
 
-        if "cross_estimator_dispersion" in requested:
-            points = [point for _, point in valid]
-            rows.append(
-                MetricValue(
-                    run_id=run_id,
-                    record_id=record.record_id,
-                    estimator_name="__all_estimators__",
-                    metric_name="cross_estimator_dispersion",
-                    value=_population_std(points),
-                    stratum=stratum_dict,
-                    metadata={**meta_base, "center": sum(points) / len(points)},
-                )
-            )
+            if len(valid) < min_estimators:
+                continue
 
-        if "pairwise_estimator_disagreement" in requested:
-            for (es_a, point_a), (es_b, point_b) in combinations(valid, 2):
+            suffix = f"::{target_estimand}" if multi_estimand else ""
+            meta_base: dict[str, Any] = {
+                "stratum_key": sk,
+                "target_estimand": target_estimand,
+                "n_estimators": len(valid),
+                "estimator_names": tuple(es.name for es, _ in valid),
+                "estimator_families": tuple(es.family for es, _ in valid),
+            }
+            if missing:
+                meta_base["missing_estimator_names"] = tuple(missing)
+
+            if "cross_estimator_dispersion" in requested:
+                points = [point for _, point in valid]
                 rows.append(
                     MetricValue(
                         run_id=run_id,
                         record_id=record.record_id,
-                        estimator_name=f"{es_a.name}__vs__{es_b.name}",
-                        metric_name="pairwise_estimator_disagreement",
-                        value=abs(point_a - point_b),
+                        estimator_name=f"__all_estimators__{suffix}",
+                        metric_name="cross_estimator_dispersion",
+                        value=_population_std(points),
                         stratum=stratum_dict,
-                        metadata={
-                            **meta_base,
-                            "estimator_a": es_a.name,
-                            "estimator_b": es_b.name,
-                            "family_a": es_a.family,
-                            "family_b": es_b.family,
-                        },
+                        metadata={**meta_base, "center": sum(points) / len(points)},
                     )
                 )
 
-        if "family_level_disagreement" in requested:
-            by_family: dict[str, list[tuple[EstimatorSpec, float]]] = defaultdict(list)
-            for es, point in valid:
-                by_family[es.family].append((es, point))
-
-            for family, family_vals in by_family.items():
-                if len(family_vals) < min_estimators:
-                    continue
-                rows.append(
-                    MetricValue(
-                        run_id=run_id,
-                        record_id=record.record_id,
-                        estimator_name=f"family:{family}",
-                        metric_name="family_level_disagreement",
-                        value=_mean_abs_pairwise([point for _, point in family_vals]),
-                        stratum=stratum_dict,
-                        metadata={
-                            **meta_base,
-                            "comparison_scope": "within_family",
-                            "family": family,
-                            "family_estimator_names": tuple(es.name for es, _ in family_vals),
-                        },
+            if "pairwise_estimator_disagreement" in requested:
+                for (es_a, point_a), (es_b, point_b) in combinations(valid, 2):
+                    rows.append(
+                        MetricValue(
+                            run_id=run_id,
+                            record_id=record.record_id,
+                            estimator_name=f"{es_a.name}__vs__{es_b.name}",
+                            metric_name="pairwise_estimator_disagreement",
+                            value=abs(point_a - point_b),
+                            stratum=stratum_dict,
+                            metadata={
+                                **meta_base,
+                                "estimator_a": es_a.name,
+                                "estimator_b": es_b.name,
+                                "family_a": es_a.family,
+                                "family_b": es_b.family,
+                            },
+                        )
                     )
-                )
 
-            for family_a, family_b in combinations(sorted(by_family), 2):
-                vals_a = by_family[family_a]
-                vals_b = by_family[family_b]
-                disagreements = [
-                    abs(point_a - point_b) for _, point_a in vals_a for _, point_b in vals_b
-                ]
-                rows.append(
-                    MetricValue(
-                        run_id=run_id,
-                        record_id=record.record_id,
-                        estimator_name=f"family:{family_a}__vs__{family_b}",
-                        metric_name="family_level_disagreement",
-                        value=float(sum(disagreements) / len(disagreements)),
-                        stratum=stratum_dict,
-                        metadata={
-                            **meta_base,
-                            "comparison_scope": "between_family",
-                            "family_a": family_a,
-                            "family_b": family_b,
-                            "family_a_estimator_names": tuple(es.name for es, _ in vals_a),
-                            "family_b_estimator_names": tuple(es.name for es, _ in vals_b),
-                        },
+            if "family_level_disagreement" in requested:
+                by_family: dict[str, list[tuple[EstimatorSpec, float]]] = defaultdict(list)
+                for es, point in valid:
+                    by_family[es.family].append((es, point))
+
+                for family, family_vals in by_family.items():
+                    if len(family_vals) < min_estimators:
+                        continue
+                    rows.append(
+                        MetricValue(
+                            run_id=run_id,
+                            record_id=record.record_id,
+                            estimator_name=f"family:{family}{suffix}",
+                            metric_name="family_level_disagreement",
+                            value=_mean_abs_pairwise([point for _, point in family_vals]),
+                            stratum=stratum_dict,
+                            metadata={
+                                **meta_base,
+                                "comparison_scope": "within_family",
+                                "family": family,
+                                "family_estimator_names": tuple(es.name for es, _ in family_vals),
+                            },
+                        )
                     )
-                )
+
+                for family_a, family_b in combinations(sorted(by_family), 2):
+                    vals_a = by_family[family_a]
+                    vals_b = by_family[family_b]
+                    disagreements = [
+                        abs(point_a - point_b) for _, point_a in vals_a for _, point_b in vals_b
+                    ]
+                    rows.append(
+                        MetricValue(
+                            run_id=run_id,
+                            record_id=record.record_id,
+                            estimator_name=f"family:{family_a}__vs__{family_b}{suffix}",
+                            metric_name="family_level_disagreement",
+                            value=float(sum(disagreements) / len(disagreements)),
+                            stratum=stratum_dict,
+                            metadata={
+                                **meta_base,
+                                "comparison_scope": "between_family",
+                                "family_a": family_a,
+                                "family_b": family_b,
+                                "family_a_estimator_names": tuple(es.name for es, _ in vals_a),
+                                "family_b_estimator_names": tuple(es.name for es, _ in vals_b),
+                            },
+                        )
+                    )
 
         return rows
 
@@ -1049,7 +1066,7 @@ class GroundTruthEvaluator(BaseEvaluator):
         for (ename, mname, nominal), group in by_key.items():
             values = [float(m.value) for m in group if m.value is not None]
             metadata = {
-                "aggregation": "mean_over_strata",
+                "aggregation": "rms_over_strata" if mname == "rmse" else "mean_over_strata",
                 "n_strata_attempted": len(group),
                 "n_strata_included": len(values),
                 "n_attempted": sum(m.metadata["n_attempted"] for m in group),
@@ -1064,7 +1081,7 @@ class GroundTruthEvaluator(BaseEvaluator):
                     record_id=None,
                     estimator_name=ename,
                     metric_name=mname,
-                    value=float(np.mean(values)) if values else None,
+                    value=_pool_stratum_metric_values(mname, values) if values else None,
                     stratum={"level": "balanced_global"},
                     metadata=metadata,
                 )
@@ -1208,8 +1225,8 @@ class GroundTruthEvaluator(BaseEvaluator):
             samples = []
             for _ in range(n_boot):
                 idx = rng.integers(0, values.size, size=values.size)
-                samples.append(float(np.mean(values[idx])))
-            point = float(np.mean(values))
+                samples.append(_pool_stratum_metric_values(metric_name, values[idx]))
+            point = _pool_stratum_metric_values(metric_name, values)
             for level in levels:
                 lo, hi = _percentile_interval(samples, level)
                 metadata = {
@@ -1262,38 +1279,48 @@ class GroundTruthEvaluator(BaseEvaluator):
             ] = mv
 
         rows: list[MetricValue] = []
+        stratum_pairs: dict[tuple[str, Any, str, str], list[tuple[float, float]]] = defaultdict(list)
         for (metric_name, sk_t, metric_nominal), by_record in by_group.items():
             estimator_names = sorted(
                 {ename for estimator_map in by_record.values() for ename in estimator_map}
             )
             for est_a, est_b in combinations(estimator_names, 2):
-                diffs: list[float] = []
+                a_list: list[float] = []
+                b_list: list[float] = []
                 stratum: dict[str, Any] | None = None
                 for estimator_map in by_record.values():
                     mv_a = estimator_map.get(est_a)
                     mv_b = estimator_map.get(est_b)
                     if mv_a is None or mv_b is None or mv_a.value is None or mv_b.value is None:
                         continue
-                    diffs.append(float(mv_a.value) - float(mv_b.value))
+                    a_list.append(float(mv_a.value))
+                    b_list.append(float(mv_b.value))
                     stratum = dict(mv_a.stratum)
-                if not diffs:
+                if not a_list:
                     continue
-                values = np.asarray(diffs, dtype=float)
+                a_vals = np.asarray(a_list, dtype=float)
+                b_vals = np.asarray(b_list, dtype=float)
+                agg_a = _metric_aggregate_value(metric_name, a_list)
+                agg_b = _metric_aggregate_value(metric_name, b_list)
+                stratum_pairs[(metric_name, metric_nominal, est_a, est_b)].append((agg_a, agg_b))
+                point = agg_a - agg_b
                 samples = []
                 for _ in range(n_boot):
-                    idx = rng.integers(0, values.size, size=values.size)
-                    samples.append(float(np.mean(values[idx])))
-                point = float(np.mean(values))
+                    idx = rng.integers(0, a_vals.size, size=a_vals.size)
+                    samples.append(
+                        _metric_aggregate_value(metric_name, a_vals[idx].tolist())
+                        - _metric_aggregate_value(metric_name, b_vals[idx].tolist())
+                    )
                 for level in levels:
                     lo, hi = _percentile_interval(samples, level)
-                    metadata = {
+                    metadata: dict[str, Any] = {
                         "uncertainty_type": "paired_bootstrap_difference",
                         "aggregation": "paired_bootstrap_within_stratum",
                         "stratum_key": sk_t,
                         "estimator_a": est_a,
                         "estimator_b": est_b,
                         "n_bootstrap": n_boot,
-                        "n_pairs": int(values.size),
+                        "n_pairs": int(a_vals.size),
                         "nominal": level,
                         "ci_low": lo,
                         "ci_high": hi,
@@ -1311,6 +1338,46 @@ class GroundTruthEvaluator(BaseEvaluator):
                             metadata=metadata,
                         )
                     )
+
+        for (metric_name, metric_nominal, est_a, est_b), pairs in sorted(stratum_pairs.items()):
+            sa = np.asarray([p[0] for p in pairs], dtype=float)
+            sb = np.asarray([p[1] for p in pairs], dtype=float)
+            point_global = _pool_stratum_metric_values(
+                metric_name, sa
+            ) - _pool_stratum_metric_values(metric_name, sb)
+            samples_global = []
+            for _ in range(n_boot):
+                idx = rng.integers(0, sa.size, size=sa.size)
+                samples_global.append(
+                    _pool_stratum_metric_values(metric_name, sa[idx])
+                    - _pool_stratum_metric_values(metric_name, sb[idx])
+                )
+            for level in levels:
+                lo, hi = _percentile_interval(samples_global, level)
+                metadata_global: dict[str, Any] = {
+                    "uncertainty_type": "paired_bootstrap_difference",
+                    "aggregation": "paired_bootstrap_over_strata",
+                    "estimator_a": est_a,
+                    "estimator_b": est_b,
+                    "n_bootstrap": n_boot,
+                    "n_strata": int(sa.size),
+                    "nominal": level,
+                    "ci_low": lo,
+                    "ci_high": hi,
+                }
+                if metric_nominal is not None:
+                    metadata_global["metric_nominal"] = metric_nominal
+                rows.append(
+                    MetricValue(
+                        run_id=run_id,
+                        record_id=None,
+                        estimator_name=f"{est_a}__minus__{est_b}",
+                        metric_name=metric_name,
+                        value=point_global,
+                        stratum={"level": "balanced_global"},
+                        metadata=metadata_global,
+                    )
+                )
         return rows
 
 
@@ -1428,15 +1495,78 @@ class ObservationalEvaluator(GroundTruthEvaluator):
         meta_base: dict[str, Any] = {"stratum_key": sk}
         if not est.valid or est.point is None:
             return []
-        eps = float(dict(manifest.preprocessing_spec).get("sensitivity_eps", 1e-4))
+        pp_spec = dict(manifest.preprocessing_spec)
+        mode_name = str(pp_spec.get("sensitivity_mode", "perturbations")).lower()
         estimator_params = dict(estimator_spec.parameter_schema)
         registry_name = str(
             estimator_params.get("_base_estimator_name", estimator_spec.name)
         ).split("::", 1)[0]
         builder = self._estimator_registry.get(registry_name)
-        scaled = replace(record, values=record.values * (1.0 + eps))
-        est2 = builder(estimator_spec).fit(scaled)
-        if not est2.valid or est2.point is None:
+
+        if mode_name == "scale":
+            eps = float(pp_spec.get("sensitivity_eps", 1e-4))
+            scaled = replace(record, values=record.values * (1.0 + eps))
+            est2 = builder(estimator_spec).fit(scaled)
+            if not est2.valid or est2.point is None:
+                return [
+                    MetricValue(
+                        run_id=run_id,
+                        record_id=record.record_id,
+                        estimator_name=estimator_spec.name,
+                        metric_name=ms.name,
+                        value=None,
+                        stratum=stratum_dict,
+                        metadata={
+                            **meta_base,
+                            "missing_alt": True,
+                            "sensitivity_mode": "scale",
+                            "sensitivity_eps": eps,
+                        },
+                    )
+                ]
+            sens = abs(float(est2.point) - float(est.point)) / max(eps, 1e-12)
+            return [
+                MetricValue(
+                    run_id=run_id,
+                    record_id=record.record_id,
+                    estimator_name=estimator_spec.name,
+                    metric_name=ms.name,
+                    value=sens,
+                    stratum=stratum_dict,
+                    metadata={**meta_base, "sensitivity_mode": "scale", "sensitivity_eps": eps},
+                )
+            ]
+
+        if mode_name != "perturbations":
+            raise ValueError(f"unsupported preprocessing.sensitivity_mode: {mode_name!r}")
+
+        x = np.asarray(record.values, dtype=float)
+        n = x.size
+        perturbations: list[tuple[str, np.ndarray, np.ndarray | None]] = []
+        t = np.linspace(-1.0, 1.0, n, dtype=float)
+        coef = np.polyfit(t, x, deg=1)
+        perturbations.append(("linear_detrend", x - np.polyval(coef, t), record.time_axis))
+        lo_q, hi_q = np.quantile(x, [0.005, 0.995])
+        perturbations.append(("winsorize_1pct", np.clip(x, float(lo_q), float(hi_q)), record.time_axis))
+        trim = max(1, int(round(0.025 * n)))
+        if n - 2 * trim >= 4:
+            ta_trim = record.time_axis[trim : n - trim] if record.time_axis is not None else None
+            perturbations.append(("edge_trim_5pct", x[trim : n - trim], ta_trim))
+
+        point_spec = replace(
+            estimator_spec,
+            supports_ci=False,
+            parameter_schema={**estimator_params, "n_bootstrap": 0},
+        )
+        point_est_builder = builder(point_spec)
+        deltas: dict[str, float] = {}
+        for pname, pvals, ptime in perturbations:
+            pert_rec = replace(record, values=np.asarray(pvals, dtype=float), time_axis=ptime)
+            est_p = point_est_builder.fit(pert_rec)
+            if est_p.valid and est_p.point is not None and np.isfinite(est_p.point):
+                deltas[pname] = abs(float(est_p.point) - float(est.point))
+
+        if not deltas:
             return [
                 MetricValue(
                     run_id=run_id,
@@ -1445,10 +1575,14 @@ class ObservationalEvaluator(GroundTruthEvaluator):
                     metric_name=ms.name,
                     value=None,
                     stratum=stratum_dict,
-                    metadata={**meta_base, "missing_alt": True, "sensitivity_eps": eps},
+                    metadata={
+                        **meta_base,
+                        "missing_alt": True,
+                        "sensitivity_mode": "perturbations",
+                    },
                 )
             ]
-        sens = abs(float(est2.point) - float(est.point)) / max(eps, 1e-12)
+        sens = float(np.mean(list(deltas.values())))
         return [
             MetricValue(
                 run_id=run_id,
@@ -1457,6 +1591,11 @@ class ObservationalEvaluator(GroundTruthEvaluator):
                 metric_name=ms.name,
                 value=sens,
                 stratum=stratum_dict,
-                metadata={**meta_base, "sensitivity_eps": eps},
+                metadata={
+                    **meta_base,
+                    "sensitivity_mode": "perturbations",
+                    "perturbation_deltas": deltas,
+                    "n_perturbations_valid": len(deltas),
+                },
             )
         ]

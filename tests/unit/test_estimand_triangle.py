@@ -193,3 +193,11 @@ def test_evaluator_skips_bias_when_estimand_truth_is_absent() -> None:
     assert not [m for m in bundle.per_series if m.metric_name == "bias"]
     # validity is estimand-agnostic and should still be recorded
     assert any(m.metric_name == "validity_rate" for m in bundle.per_series)
+
+
+def test_acf_decay_stops_at_first_rho_floor_drop_even_with_explicit_max_lag() -> None:
+    # White noise has zero true ACF; tail sample fluctuations above rho_floor
+    # after crossing below rho_floor at lag 1 must not inflate a fake tau.
+    rng = np.random.default_rng(5150)
+    noise_taus = [_acf_exponential_tau(rng.normal(size=512), max_lag=64, rho_floor=0.1) for _ in range(20)]
+    assert all(t is None for t in noise_taus)

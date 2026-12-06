@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 from numpy.polynomial import Polynomial
@@ -277,8 +279,21 @@ def test_arfima_legacy_is_preserved_and_exact_algorithm_is_explicit():
     coefficients = _signal.arfima_ma_coefficients(d, trunc)
     expected = np.convolve(rng.standard_normal(n + trunc), coefficients, mode="valid")[:n]
     assert np.allclose(
-        _signal.simulate_arfima_zero_d_zero(n, d, np.random.default_rng(seed)), expected, atol=1e-12
+        _signal.simulate_arfima_zero_d_zero(
+            n, d, np.random.default_rng(seed), method="truncated_ma"
+        ),
+        expected,
+        atol=1e-12,
     )
+    record_default = ARFIMAGenerator().generate(
+        record_id="default_exact",
+        params={"n": n, "d": d},
+        seed=seed,
+        manifest_id="check",
+    )
+    assert record_default.annotations["simulation_method"] == "davies_harte"
+    assert record_default.annotations["ma_truncation_lag"] is None
+    assert record_default.truth.target_value == d
     record = ARFIMAGenerator().generate(
         record_id="exact",
         params={"n": n, "d": d, "method": "cholesky"},
@@ -288,6 +303,51 @@ def test_arfima_legacy_is_preserved_and_exact_algorithm_is_explicit():
     assert record.annotations["simulation_method"] == "cholesky"
     assert record.annotations["ma_truncation_lag"] is None
     assert record.truth.target_value == d
+    with pytest.raises(ValueError, match="ARFIMA\\(0,d,0\\)"):
+        ARFIMAGenerator().generate(
+            record_id="bad_pq",
+            params={"n": n, "d": d, "p": 1, "q": 0},
+            seed=seed,
+            manifest_id="check",
+        )
+
+
+def test_arfima_davies_harte_matches_declared_autocovariance():
+    n, d, sigma, trials = 32, 0.35, 1.0, 4000
+    rng = np.random.default_rng(912)
+    draws = np.array(
+        [
+            _signal.simulate_arfima_zero_d_zero(n, d, rng, sigma=sigma, method="davies_harte")
+            for _ in range(trials)
+        ]
+    )
+    emp_cov = (draws.T @ draws) / trials
+    gamma = (sigma**2) * _signal.arfima_autocovariance(d, n)
+    lags = np.abs(np.arange(n)[:, None] - np.arange(n)[None, :])
+    np.testing.assert_allclose(emp_cov, gamma[lags], rtol=0.08, atol=0.08)
+
+
+@pytest.mark.parametrize("hurst", [0.25, 0.5, 0.8])
+def test_fou_continuous_autocovariance_matches_quadrature_and_exact_sampling(hurst):
+    theta, dt, sigma = 0.25, 0.5, 1.0
+    cov = _signal.fou_continuous_autocovariance(16, hurst, theta, sigma=sigma, dt=dt)
+    gamma_2h1 = math.exp(math.lgamma(2.0 * hurst + 1.0))
+    assert cov[0] == pytest.approx(sigma**2 * gamma_2h1 / (2.0 * theta ** (2.0 * hurst)), rel=1e-12)
+    # Also check exact agreement with the closed-form 1F2 formula at lag 4 (theta*tau = 0.5)
+    assert cov[4] == pytest.approx(
+        _signal.fou_continuous_autocovariance(5, hurst, theta, sigma=sigma, dt=dt)[-1], rel=1e-13
+    )
+    # Verify exact_continuous sampler matches theoretical covariance empirically
+    rng = np.random.default_rng(2026)
+    draws = np.array(
+        [
+            _signal.simulate_fou(16, hurst, theta, rng, sigma=sigma, dt=dt, method="exact_continuous")
+            for _ in range(4000)
+        ]
+    )
+    emp = (draws.T @ draws) / 4000.0
+    lags = np.abs(np.arange(16)[:, None] - np.arange(16)[None, :])
+    np.testing.assert_allclose(emp, cov[lags], rtol=0.08, atol=0.12)
 
 
 @pytest.mark.parametrize("hurst", [0.0, 1.0, -0.1, np.nan])

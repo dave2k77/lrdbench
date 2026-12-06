@@ -130,12 +130,18 @@ def _validate_preprocessing_block(spec: Mapping[str, Any] | None) -> None:
     pp = dict(spec or {})
     if not pp:
         return
-    allowed = frozenset({"include_raw", "operators", "sensitivity_eps"})
+    allowed = frozenset({"include_raw", "operators", "sensitivity_eps", "sensitivity_mode"})
     bad = set(pp) - allowed
     if bad:
         raise ManifestValidationError(f"unknown preprocessing block keys: {sorted(bad)}")
     if "include_raw" in pp and not isinstance(pp["include_raw"], bool):
         raise ManifestValidationError("preprocessing.include_raw must be a boolean")
+    if "sensitivity_mode" in pp:
+        mode = pp["sensitivity_mode"]
+        if not isinstance(mode, str) or mode.lower() not in {"perturbations", "scale"}:
+            raise ManifestValidationError(
+                "preprocessing.sensitivity_mode must be 'perturbations' or 'scale'"
+            )
     if "sensitivity_eps" in pp:
         try:
             eps = float(pp["sensitivity_eps"])

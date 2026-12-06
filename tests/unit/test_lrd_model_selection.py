@@ -154,3 +154,20 @@ def test_principled_discriminators_separate_lrd_from_multitimescale() -> None:
     for k, (scores, labels) in results.items():
         auc = _roc_auc(scores, labels)
         assert auc is not None and auc > 0.6, f"{k} AUC {auc} did not beat the baseline floor"
+
+
+def test_ic_model_select_controls_white_noise_false_positive_rate() -> None:
+    from lrdbench.estimators.discrimination import _ic_model_select_score
+
+    white_scores = [
+        _ic_model_select_score(
+            np.random.default_rng(1000 + s).normal(size=2048),
+            ar_orders=(0, 1, 2),
+            scale=4.0,
+        )
+        for s in range(25)
+    ]
+    kept = [float(s) for s in white_scores if s is not None]
+    assert len(kept) == 25
+    fpr = sum(1 for s in kept if s >= 0.5) / len(kept)
+    assert fpr <= 0.12, f"unexpectedly high white-noise FPR={fpr}"

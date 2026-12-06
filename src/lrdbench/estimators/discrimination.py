@@ -179,7 +179,7 @@ def _lowfreq_spectral_score(
     its low-frequency ``d`` collapses toward 0. Formalises GPH's robustness.
     """
     n = x.size
-    m = max(6, int(n**m_power))
+    m = max(8, int(n**m_power))
     d = _modified_local_whittle_d(x, m=m)
     if d is None:
         return None
@@ -271,10 +271,9 @@ def _ic_model_select_score(
 ) -> float | None:
     """Score from BIC comparison of ARFIMA(0,d,0) against short-memory AR(p).
 
-    Uses the summed Whittle likelihood on a common frequency grid. If the
-    fractionally-integrated model wins on BIC the series carries genuine
-    long-range dependence; if a low-order AR wins it is short-memory (a
-    multi-timescale superposition is well approximated by AR at bounded f).
+    Uses the summed Whittle likelihood on a common frequency grid with consistent
+    ``2*pi`` periodogram normalization and Whittle-profiled innovation variance for
+    both ARFIMA and AR(p) (including ``p=0`` white noise with ``1*log(m)`` penalty).
     """
     x = np.asarray(x, dtype=float)
     n = x.size
@@ -285,27 +284,38 @@ def _ic_model_select_score(
     j = np.arange(1, m + 1, dtype=float)
     lam = 2.0 * np.pi * j / n
     fft = np.fft.rfft(x)
-    i_per = np.maximum((np.abs(fft[1 : m + 1]) ** 2) / n, 1e-20)
+    i_per = np.maximum((np.abs(fft[1 : m + 1]) ** 2) / (2.0 * math.pi * n), 1e-20)
 
     d = _whittle_arfima_d(x, m=m)
     if d is None:
         return None
     h_shape = _arfima_spectrum_shape(lam, d)
     sig2_f = float(np.mean(i_per / h_shape))
-    f_arfima = (sig2_f / (2.0 * np.pi)) * h_shape
+    if sig2_f <= 0.0 or not np.isfinite(sig2_f):
+        return None
+    f_arfima = sig2_f * h_shape
     bic_arfima = 2.0 * _whittle_nll_sum(f_arfima, i_per) + 2.0 * math.log(m)
 
     bic_ar_best = None
     for p in ar_orders:
-        fit = _ar_yule_walker(x, p)
-        if fit is None:
+        if p < 0:
             continue
-        phi, sigma2 = fit
-        transfer = np.ones_like(lam, dtype=complex)
-        for k in range(1, p + 1):
-            transfer -= phi[k - 1] * np.exp(-1j * k * lam)
-        f_ar = (sigma2 / (2.0 * np.pi)) / np.maximum(np.abs(transfer) ** 2, 1e-20)
-        bic_ar = 2.0 * _whittle_nll_sum(f_ar, i_per) + (p + 1) * math.log(m)
+        if p == 0:
+            g_ar = np.ones_like(lam, dtype=float)
+        else:
+            fit = _ar_yule_walker(x, p)
+            if fit is None:
+                continue
+            phi, _ = fit
+            transfer = np.ones_like(lam, dtype=complex)
+            for k in range(1, p + 1):
+                transfer -= phi[k - 1] * np.exp(-1j * k * lam)
+            g_ar = 1.0 / np.maximum(np.abs(transfer) ** 2, 1e-20)
+        sig2_ar = float(np.mean(i_per / g_ar))
+        if sig2_ar <= 0.0 or not np.isfinite(sig2_ar):
+            continue
+        f_ar = sig2_ar * g_ar
+        bic_ar = 2.0 * _whittle_nll_sum(f_ar, i_per) + float(p + 1) * math.log(m)
         if bic_ar_best is None or bic_ar < bic_ar_best:
             bic_ar_best = bic_ar
     if bic_ar_best is None:
@@ -317,7 +327,7 @@ def _ic_model_select_score(
 class ICModelSelectDiscriminator(BaseEstimator):
     """LRD discriminator from BIC model comparison (ARFIMA(0,d,0) vs AR(p))."""
 
-    VERSION = "0.2.0"
+    VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -328,7 +338,7 @@ class ICModelSelectDiscriminator(BaseEstimator):
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
         params = dict(self._spec.parameter_schema)
-        orders_raw = params.get("ar_orders", [1, 2])
+        orders_raw = params.get("ar_orders", [0, 1, 2])
         ar_orders = tuple(int(o) for o in orders_raw)
         scale = float(params.get("scale", 4.0))
 

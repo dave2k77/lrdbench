@@ -93,7 +93,9 @@ class StepChangeContamination(LevelShiftContamination):
         if not 1 <= index < x.size:
             raise ValueError("step_change position must leave two nonempty segments")
         x2 = x.copy()
-        x2[index:] += shift * float(np.std(x))
+        std_x = float(np.std(x))
+        scale = std_x if std_x > 0.0 else 1e-12
+        x2[index:] += shift * scale
         return build_contaminated_series(
             record,
             new_record_id=new_record_id,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import warnings
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,6 +54,14 @@ def _finite_mask(values: np.ndarray, time_axis: np.ndarray | None) -> np.ndarray
     return mask
 
 
+def _interior_missing_count(mask: np.ndarray) -> int:
+    if int(np.count_nonzero(mask)) < 2:
+        return 0
+    finite_idx = np.flatnonzero(mask)
+    span = mask[int(finite_idx[0]) : int(finite_idx[-1]) + 1]
+    return int(np.count_nonzero(~span))
+
+
 def _apply_missing_policy(
     *,
     rid: str,
@@ -60,7 +69,7 @@ def _apply_missing_policy(
     values: np.ndarray,
     time_axis: np.ndarray | None,
     policy: str,
-) -> tuple[np.ndarray, np.ndarray | None, int]:
+) -> tuple[np.ndarray, np.ndarray | None, int, int]:
     if policy not in {"drop", "error"}:
         raise ValueError(f"unknown missing_policy for observational series {rid!r}: {policy!r}")
     mask = _finite_mask(values, time_axis)
@@ -70,10 +79,18 @@ def _apply_missing_policy(
             f"observational series {rid!r} from {path} has missing/non-finite values "
             "with missing_policy='error'"
         )
+    interior_missing = _interior_missing_count(mask)
+    if policy == "drop" and interior_missing > 0:
+        warnings.warn(
+            f"observational series {rid!r} from {path} dropped {interior_missing} interior "
+            "missing sample(s); dropping interior points alters temporal lags for LRD estimators",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     values = values[mask]
     if time_axis is not None:
         time_axis = time_axis[mask]
-    return values, time_axis, missing_count
+    return values, time_axis, missing_count, interior_missing
 
 
 def _observational_qc(
@@ -82,16 +99,22 @@ def _observational_qc(
     values: np.ndarray,
     time_axis: np.ndarray | None,
     missing_count: int,
-) -> dict[str, float | int | None]:
+    interior_missing_count: int = 0,
+) -> dict[str, float | int | bool | None]:
     retained_count = int(values.size)
-    qc: dict[str, float | int | None] = {
+    qc: dict[str, float | int | bool | None] = {
         "original_sample_count": int(raw_count),
         "retained_sample_count": retained_count,
         "missing_sample_count": int(missing_count),
+        "interior_missing_count": int(interior_missing_count),
         "missing_fraction": float(missing_count) / float(raw_count) if raw_count else None,
         "duration": None,
         "time_start": None,
         "time_end": None,
+        "is_monotonic_time": None,
+        "is_uniformly_sampled": None,
+        "dt_median": None,
+        "dt_max_rel_dev": None,
         "value_min": float(np.min(values)) if retained_count else None,
         "value_max": float(np.max(values)) if retained_count else None,
         "value_mean": float(np.mean(values)) if retained_count else None,
@@ -103,6 +126,20 @@ def _observational_qc(
         qc["time_start"] = start
         qc["time_end"] = end
         qc["duration"] = end - start
+        if time_axis.size >= 2:
+            dts = np.diff(time_axis)
+            monotonic = bool(np.all(dts > 0.0))
+            dt_med = float(np.median(dts))
+            if monotonic and dt_med > 0.0:
+                rel_dev = float(np.max(np.abs(dts - dt_med)) / dt_med)
+                uniform = bool(rel_dev <= 1e-3)
+            else:
+                rel_dev = float("inf") if not monotonic else 0.0
+                uniform = False
+            qc["is_monotonic_time"] = monotonic
+            qc["is_uniformly_sampled"] = uniform
+            qc["dt_median"] = dt_med
+            qc["dt_max_rel_dev"] = rel_dev
     return qc
 
 
@@ -172,7 +209,7 @@ def _load_csv_series_index(
         sampling_rate = (
             float(block["sampling_rate"]) if block.get("sampling_rate") is not None else None
         )
-        missing_policy = str(block.get("missing_policy", "drop"))
+        missing_policy = str(block.get("missing_policy", "error"))
         metadata = dict(block.get("metadata") or {})
         if not path.is_file():
             raise FileNotFoundError(f"observational series file not found: {path}")
@@ -181,7 +218,7 @@ def _load_csv_series_index(
         raw_time_axis = None
         if time_column is not None:
             raw_time_axis = np.asarray(df[str(time_column)].to_numpy(), dtype=float).reshape(-1)
-        vals, time_axis, missing_count = _apply_missing_policy(
+        vals, time_axis, missing_count, interior_missing_count = _apply_missing_policy(
             rid=rid,
             path=path,
             values=raw_values,
@@ -197,7 +234,18 @@ def _load_csv_series_index(
             values=vals,
             time_axis=time_axis,
             missing_count=missing_count,
+            interior_missing_count=interior_missing_count,
         )
+        if time_axis is not None and time_axis.size >= 2 and (
+            not qc["is_monotonic_time"] or not qc["is_uniformly_sampled"]
+        ):
+            warnings.warn(
+                f"observational series {rid!r} from {path} has non-monotonic or non-uniform "
+                f"time_axis (is_monotonic_time={qc['is_monotonic_time']}, "
+                f"dt_max_rel_dev={qc['dt_max_rel_dev']})",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         prov = ProvenanceRecord(
             record_id=rid,
             parent_id=None,

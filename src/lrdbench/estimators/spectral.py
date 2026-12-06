@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import replace
+from statistics import NormalDist
 
 import numpy as np
 from scipy.optimize import minimize_scalar
 
-from lrdbench.bootstrap import bootstrap_statistic_distribution, symmetric_percentile_cis
 from lrdbench.estimators._fit_utils import fit_with_block_bootstrap
 from lrdbench.interfaces import BaseEstimator
 from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
@@ -110,9 +111,9 @@ def _log_periodogram_slope_d(x: np.ndarray, *, m: int | None = None) -> float | 
 
 
 class GPHEstimator(BaseEstimator):
-    """Geweke–Porter–Hudak log-periodogram regression for long-memory parameter d."""
+    """Geweke-Porter-Hudak log-periodogram regression for long-memory parameter d."""
 
-    VERSION = "0.5.0"
+    VERSION = "0.6.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -121,22 +122,13 @@ class GPHEstimator(BaseEstimator):
     def spec(self) -> EstimatorSpec:
         return self._spec
 
-    def fit(self, record: SeriesRecord) -> EstimateResult:
+    def _fit_asymptotic(self, record: SeriesRecord, *, m: int | None, taper: str) -> EstimateResult:
         t0 = time.perf_counter()
         params = dict(self._spec.parameter_schema)
-        n_boot = int(params.get("n_bootstrap", 200))
-        block_len = int(params.get("bootstrap_block_len", 0)) or max(4, record.values.size // 10)
+        estimand = self._spec.target_estimand
         levels_raw = params.get("ci_levels")
         ci_levels = tuple(float(x) for x in levels_raw) if levels_raw is not None else (0.95,)
-        seed = 0
-        if record.provenance is not None and record.provenance.seed is not None:
-            seed = int(record.provenance.seed) + 7919
-        rng = np.random.default_rng(seed & (2**32 - 1))
-
         try:
-            taper = str(params.get("taper", "none")) or "none"
-            m = int(params["m"]) if params.get("m") is not None else None
-            estimand = self._spec.target_estimand
             d = _as_target_estimand(
                 _log_periodogram_regression_d(record.values, m=m, taper=taper), estimand
             )
@@ -151,62 +143,53 @@ class GPHEstimator(BaseEstimator):
                     failure_reason="insufficient_signal_for_gph",
                     estimator_version=self.VERSION,
                 )
-
-            def _gph_stat(z: np.ndarray) -> float | None:
-                return _as_target_estimand(
-                    _log_periodogram_regression_d(z, m=m, taper=taper), estimand
+            n = int(record.values.size)
+            m_eff = min(max(2, int(n**0.5)) if m is None else int(m), n // 2 - 1)
+            j = np.arange(1, m_eff + 1, dtype=float)
+            x_reg = np.log(4.0 * np.sin(np.pi * j / n) ** 2)
+            sxx = float(np.sum((x_reg - float(np.mean(x_reg))) ** 2))
+            se_d = math.pi / math.sqrt(6.0 * max(sxx, 1e-20))
+            se = (2.0 * se_d) if estimand == "spectral_exponent_beta" else se_d
+            dist = NormalDist()
+            cis = tuple(
+                (
+                    alpha,
+                    float(d - dist.inv_cdf(0.5 + 0.5 * alpha) * se),
+                    float(d + dist.inv_cdf(0.5 + 0.5 * alpha) * se),
                 )
-
-            bootstrap_diagnostics: dict[str, object] = {}
-            samples = bootstrap_statistic_distribution(
-                record.values,
-                rng,
-                _gph_stat,
-                n_boot=n_boot,
-                block_len=block_len,
-                diagnostics=bootstrap_diagnostics,
+                for alpha in sorted({float(a) for a in ci_levels})
+                if 0.0 < alpha < 1.0
             )
-            cis = symmetric_percentile_cis(samples, ci_levels) if samples.size >= 5 else ()
-            bstd = float(np.std(samples)) if samples.size >= 2 else None
             ci_low = ci_high = None
             for a, lo, hi in cis:
                 if abs(a - 0.95) < 1e-9:
                     ci_low, ci_high = lo, hi
                     break
-
-            diag: dict[str, object] = {
-                "ci_method": "circular_block_bootstrap",
-                "n_bootstrap": n_boot,
-                "bootstrap_block_len": block_len,
-                "bootstrap_replicates_used": int(samples.size),
-                "bootstrap_point_std": bstd,
-                **bootstrap_diagnostics,
-                "ci_available_levels": tuple(a for a, _, _ in cis),
-                "ci_unavailable_reason": (
-                    "disabled"
-                    if n_boot == 0
-                    else "insufficient_replicates"
-                    if samples.size < 5
-                    else "no_valid_levels"
-                )
-                if not cis
-                else None,
-                "m": m,
-                "taper": taper,
-                "regression_slope_multiplier": -1.0,
-                "point_clipped": False,
-            }
+            warnings_t: tuple[str, ...] = (
+                ("asymptotic_gph_se_ignores_taper_inflation",) if taper.lower() == "cosine" else ()
+            )
             return EstimateResult(
                 record_id=record.record_id,
                 estimator_name=self._spec.name,
-                point=d,
+                point=float(d),
                 ci_low=ci_low,
                 ci_high=ci_high,
+                stderr=float(se),
                 runtime_seconds=dt,
                 valid=True,
                 estimator_version=self.VERSION,
-                diagnostics=diag,
-                warnings=("bootstrap_draws_discarded",) if samples.size < n_boot else (),
+                diagnostics={
+                    "ci_method": "asymptotic_normal",
+                    "asymptotic_se": float(se),
+                    "n_bootstrap": 0,
+                    "ci_available_levels": tuple(a for a, _, _ in cis),
+                    "ci_unavailable_reason": None if cis else "no_valid_levels",
+                    "m": m,
+                    "taper": taper,
+                    "regression_slope_multiplier": -1.0,
+                    "point_clipped": False,
+                },
+                warnings=warnings_t,
                 bootstrap_cis=cis,
             )
         except Exception as exc:  # noqa: BLE001
@@ -220,6 +203,41 @@ class GPHEstimator(BaseEstimator):
                 failure_reason=f"exception:{type(exc).__name__}:{exc}",
                 estimator_version=self.VERSION,
             )
+
+    def fit(self, record: SeriesRecord) -> EstimateResult:
+        params = dict(self._spec.parameter_schema)
+        taper = str(params.get("taper", "none")) or "none"
+        m = int(params["m"]) if params.get("m") is not None else None
+        ci_method = str(params.get("ci_method", "percentile")).lower()
+        if ci_method == "asymptotic":
+            return self._fit_asymptotic(record, m=m, taper=taper)
+        estimand = self._spec.target_estimand
+
+        def _gph_stat(z: np.ndarray) -> float | None:
+            return _as_target_estimand(
+                _log_periodogram_regression_d(z, m=m, taper=taper), estimand
+            )
+
+        result = fit_with_block_bootstrap(
+            record,
+            self._spec,
+            statistic=_gph_stat,
+            estimator_version=self.VERSION,
+            failure_reason="insufficient_signal_for_gph",
+            seed_offset=7919,
+        )
+        if not result.valid:
+            return result
+        return replace(
+            result,
+            diagnostics={
+                **result.diagnostics,
+                "m": m,
+                "taper": taper,
+                "regression_slope_multiplier": -1.0,
+                "point_clipped": False,
+            },
+        )
 
 
 def _arfima_spectrum_shape(lam: np.ndarray, d: float) -> np.ndarray:

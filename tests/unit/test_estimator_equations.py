@@ -179,8 +179,84 @@ def test_wavelet_octave_order_and_fgn_mapping_on_constructed_coefficients(hurst:
     packed = _collect_detail_scales(x, wavelet="haar", j_drop_high=1, j_drop_low=2)
     assert packed is not None
     levels, variances, counts = packed
-    np.testing.assert_array_equal(levels, np.arange(8, 1, -1))
+    np.testing.assert_allclose(levels, np.arange(8, 1, -1))
     np.testing.assert_allclose(variances, 2 ** (levels * (2 * hurst - 1)), rtol=1e-12)
     assert _hurst_from_log2_slope(_ols_slope_log2(levels, variances)) == pytest.approx(
         hurst, abs=1e-12
     )
+
+
+def test_wavelet_abry_veitch_interior_dwt_is_trend_invariant_and_unbiased() -> None:
+    from lrdbench.estimators.wavelet import _abry_veitch_hurst
+    from lrdbench.generators._signal import simulate_fgn
+
+    rng = np.random.default_rng(777)
+    t = np.linspace(-1.0, 1.0, 1024)
+    vals = [_abry_veitch_hurst(simulate_fgn(1024, 0.7, np.random.default_rng(700 + i)), wavelet="db4", j_drop_high=2, j_drop_low=0) for i in range(10)]
+    x0 = simulate_fgn(1024, 0.7, rng)
+    h0 = _abry_veitch_hurst(x0, wavelet="db4", j_drop_high=2, j_drop_low=0)
+    h_trend = _abry_veitch_hurst(x0 + 50.0 * t + 15.0 * (t**2), wavelet="db4", j_drop_high=2, j_drop_low=0)
+    assert h0 is not None and h_trend is not None
+    assert h_trend == pytest.approx(h0, abs=1e-12)
+    assert abs(float(np.mean([float(v) for v in vals if v is not None])) - 0.7) < 0.08
+
+
+def test_dma_centered_alignment_and_geometric_center_increments() -> None:
+    from lrdbench.estimators.temporal import _dma_hurst
+    from lrdbench.generators._signal import simulate_fgn
+
+    x = simulate_fgn(1024, 0.7, np.random.default_rng(88))
+    h_back = _dma_hurst(x, alignment="backward")
+    h_cent = _dma_hurst(x, alignment="centered")
+    assert h_back is not None and h_cent is not None
+    assert 0.55 < h_cent < 0.85
+    with pytest.raises(ValueError, match="DMA alignment"):
+        _dma_hurst(x, alignment="future")
+
+    centered_hig = _fit("Higuchi", x + 5.0, input_representation="increments", center_increments=True)
+    clean_hig = _fit("Higuchi", x, input_representation="increments", center_increments=True)
+    assert centered_hig.valid and clean_hig.valid
+    assert centered_hig.point == pytest.approx(clean_hig.point, abs=1e-12)
+    assert centered_hig.diagnostics["point_transform"] == "centered_cumulative_sum_with_zero_origin"
+
+
+def test_supports_ci_false_defaults_to_zero_bootstrap_and_gph_ci_methods() -> None:
+    from lrdbench.generators._signal import simulate_arfima_zero_d_zero
+
+    x = simulate_arfima_zero_d_zero(1024, 0.2, np.random.default_rng(33))
+    record = SeriesRecord("gph_ci", x, None, None, SourceType.SYNTHETIC, "check")
+    reg = build_default_estimator_registry()
+
+    no_ci_spec = EstimatorSpec("DFA", "temporal", "hurst_scaling_proxy", (), False, True)
+    no_ci_res = reg.get("DFA")(no_ci_spec).fit(record)
+    assert no_ci_res.diagnostics["n_bootstrap"] == 0
+    assert no_ci_res.bootstrap_cis == ()
+
+    asymp_spec = EstimatorSpec(
+        "GPH",
+        "spectral",
+        "long_memory_parameter",
+        (),
+        True,
+        True,
+        parameter_schema={"ci_method": "asymptotic", "m": 32},
+    )
+    asymp_res = reg.get("GPH")(asymp_spec).fit(record)
+    assert asymp_res.valid
+    assert asymp_res.diagnostics["ci_method"] == "asymptotic_normal"
+    assert asymp_res.ci_low is not None and asymp_res.ci_high is not None
+    assert asymp_res.ci_low < asymp_res.point < asymp_res.ci_high
+
+    basic_spec = EstimatorSpec(
+        "GPH",
+        "spectral",
+        "long_memory_parameter",
+        (),
+        True,
+        True,
+        parameter_schema={"ci_method": "basic", "n_bootstrap": 30, "m": 32},
+    )
+    basic_res = reg.get("GPH")(basic_spec).fit(record)
+    assert basic_res.valid
+    assert basic_res.diagnostics["ci_method"] == "circular_block_bootstrap_basic"
+    assert basic_res.diagnostics["bootstrap_calibration"] == "not_established_under_lrd"

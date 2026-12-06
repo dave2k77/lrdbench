@@ -37,8 +37,15 @@ class PolynomialTrendContamination(BaseContamination):
         _ = seed
         x = np.asarray(record.values, dtype=float)
         n = x.size
-        order = int(params["order"])
+        raw_order = params["order"]
+        if isinstance(raw_order, bool):
+            raise ValueError("polynomial_trend order must be an integer >= 1")
+        order = int(raw_order)
+        if order != raw_order or order < 1:
+            raise ValueError("polynomial_trend order must be an integer >= 1")
         strength = float(params["strength"])
+        if not np.isfinite(strength):
+            raise ValueError("polynomial_trend strength must be finite")
         t = np.linspace(-1.0, 1.0, n, dtype=float)
         trend = np.zeros_like(t, dtype=float)
         for k in range(1, order + 1):

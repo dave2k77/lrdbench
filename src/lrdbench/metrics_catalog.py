@@ -31,7 +31,7 @@ METRIC_SPECS: dict[str, MetricSpec] = {
         symbol="RMSE",
         requires_truth=True,
         admissible_modes=(BenchmarkMode.GROUND_TRUTH, BenchmarkMode.STRESS_TEST),
-        aggregation_rule="mean_over_stratum",
+        aggregation_rule="rms_over_stratum",
         optimisation_direction=OptimisationDirection.MINIMISE,
         unit=None,
     ),
@@ -113,6 +113,9 @@ METRIC_SPECS: dict[str, MetricSpec] = {
         optimisation_direction=OptimisationDirection.MINIMISE,
         unit=None,
     ),
+    # Default mode evaluates mean point-estimate shift across truth-free
+    # perturbations (linear_detrend, winsorize_1pct, edge_trim_5pct); set
+    # preprocessing.sensitivity_mode='scale' for legacy finite-difference scaling.
     "preprocessing_sensitivity": MetricSpec(
         name="preprocessing_sensitivity",
         symbol="PSens",

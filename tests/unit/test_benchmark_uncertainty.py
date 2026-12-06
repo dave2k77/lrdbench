@@ -106,11 +106,14 @@ def test_benchmark_uncertainty_adds_aggregate_and_paired_bootstrap_rows() -> Non
         for m in bundle.uncertainty
         if m.metadata.get("uncertainty_type") == "paired_bootstrap_difference"
     ]
-    assert len(paired) == 1
-    assert paired[0].estimator_name == "A__minus__B"
-    assert paired[0].value == pytest.approx(-0.2)
-    assert paired[0].metadata["ci_low"] == pytest.approx(-0.2)
-    assert paired[0].metadata["ci_high"] == pytest.approx(-0.2)
+    assert len(paired) == 2
+    by_agg = {str(m.metadata["aggregation"]): m for m in paired}
+    assert set(by_agg) == {"paired_bootstrap_within_stratum", "paired_bootstrap_over_strata"}
+    for row in by_agg.values():
+        assert row.estimator_name == "A__minus__B"
+        assert row.value == pytest.approx(-0.2)
+        assert row.metadata["ci_low"] == pytest.approx(-0.2)
+        assert row.metadata["ci_high"] == pytest.approx(-0.2)
 
 
 def test_uncertainty_block_validation_rejects_invalid_levels() -> None:
@@ -132,3 +135,99 @@ def test_uncertainty_block_validation_rejects_invalid_levels() -> None:
 
     with pytest.raises(ManifestValidationError, match="uncertainty.ci_levels"):
         manifest_from_mapping(data)
+
+
+def test_rmse_pools_quadratically_over_strata_and_pairs_exact_rmse_differences() -> None:
+    def make_rec(record_id: str, family: str, h: float = 0.5) -> SeriesRecord:
+        return SeriesRecord(
+            record_id=record_id,
+            values=np.asarray([0.0, 1.0, -1.0, 0.5], dtype=float),
+            time_axis=None,
+            sampling_rate=None,
+            source_type=SourceType.SYNTHETIC,
+            source_name="synthetic",
+            truth=TruthSpec(
+                process_family=family,
+                generating_params={"H": h},
+                target_estimand="hurst_scaling_proxy",
+                target_value=h,
+            ),
+            annotations={"process_family": family, "H": h, "n": 4},
+        )
+
+    manifest = BenchmarkManifest(
+        manifest_id="uq_rmse",
+        name="uq rmse",
+        mode=BenchmarkMode.GROUND_TRUTH,
+        source_spec={"type": "test"},
+        estimator_specs=(_estimator("A"), _estimator("B")),
+        metric_specs=manifest_from_mapping(
+            {
+                "manifest_id": "inner_rmse",
+                "name": "inner_rmse",
+                "mode": "ground_truth",
+                "source": {"type": "generator_grid", "generators": []},
+                "estimators": [
+                    {
+                        "name": "A",
+                        "family": "test",
+                        "target_estimand": "hurst_scaling_proxy",
+                    }
+                ],
+                "metrics": ["rmse"],
+            }
+        ).metric_specs,
+        uncertainty_spec={
+            "enabled": True,
+            "n_bootstrap": 32,
+            "ci_levels": [0.95],
+            "metrics": ["rmse"],
+            "paired": True,
+            "paired_metrics": ["rmse"],
+            "seed": 99,
+        },
+    )
+    records = (
+        make_rec("g1", "fGn", 0.5),
+        make_rec("g2", "fGn", 0.5),
+        make_rec("b1", "fBm", 0.5),
+        make_rec("b2", "fBm", 0.5),
+    )
+    estimates = (
+        EstimateResult(record_id="g1", estimator_name="A", point=0.8, valid=True),
+        EstimateResult(record_id="g2", estimator_name="A", point=0.8, valid=True),
+        EstimateResult(record_id="b1", estimator_name="A", point=0.9, valid=True),
+        EstimateResult(record_id="b2", estimator_name="A", point=0.9, valid=True),
+        EstimateResult(record_id="g1", estimator_name="B", point=0.6, valid=True),
+        EstimateResult(record_id="g2", estimator_name="B", point=0.6, valid=True),
+        EstimateResult(record_id="b1", estimator_name="B", point=0.7, valid=True),
+        EstimateResult(record_id="b2", estimator_name="B", point=0.7, valid=True),
+    )
+
+    bundle = GroundTruthEvaluator().evaluate(manifest, records, estimates)
+
+    expected_a = float(np.sqrt(0.125))
+    expected_b = float(np.sqrt(0.025))
+    global_rmse = {
+        m.estimator_name: m
+        for m in bundle.aggregate
+        if m.metric_name == "rmse" and m.stratum.get("level") == "balanced_global"
+    }
+    assert global_rmse["A"].value == pytest.approx(expected_a)
+    assert global_rmse["A"].metadata["aggregation"] == "rms_over_strata"
+    assert global_rmse["B"].value == pytest.approx(expected_b)
+    assert global_rmse["B"].metadata["aggregation"] == "rms_over_strata"
+
+    paired = [
+        m
+        for m in bundle.uncertainty
+        if m.metadata.get("uncertainty_type") == "paired_bootstrap_difference"
+        and m.metric_name == "rmse"
+    ]
+    within = [m for m in paired if m.metadata.get("aggregation") == "paired_bootstrap_within_stratum"]
+    over_strata = [m for m in paired if m.metadata.get("aggregation") == "paired_bootstrap_over_strata"]
+    assert len(within) == 2
+    assert all(m.value == pytest.approx(0.2) for m in within)
+    assert len(over_strata) == 1
+    assert over_strata[0].stratum.get("level") == "balanced_global"
+    assert over_strata[0].value == pytest.approx(expected_a - expected_b)

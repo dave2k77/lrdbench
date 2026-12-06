@@ -27,15 +27,18 @@ def _rolling_mean_std(
     else:
         pad_left = window - 1
         pad_right = 0
-    mode: Literal["reflect", "edge"] = "reflect" if x.size > 1 else "edge"
-    xp = np.pad(np.asarray(x, dtype=float), (pad_left, pad_right), mode=mode)
+    arr = np.asarray(x, dtype=float)
+    offset = float(np.mean(arr)) if arr.size else 0.0
+    shifted = arr - offset
+    mode: Literal["reflect", "edge"] = "reflect" if arr.size > 1 else "edge"
+    xp = np.pad(shifted, (pad_left, pad_right), mode=mode)
     c1 = np.concatenate(([0.0], np.cumsum(xp)))
     c2 = np.concatenate(([0.0], np.cumsum(xp * xp)))
     sums = c1[window:] - c1[:-window]
     sums2 = c2[window:] - c2[:-window]
-    mean = sums / float(window)
-    var = np.maximum(sums2 / float(window) - mean * mean, 0.0)
-    return mean, np.sqrt(var + eps)
+    mean_shifted = sums / float(window)
+    var = np.maximum(sums2 / float(window) - mean_shifted * mean_shifted, 0.0)
+    return mean_shifted + offset, np.sqrt(var + eps)
 
 
 def _latent_array(record: SeriesRecord, key: str) -> np.ndarray:
@@ -51,7 +54,7 @@ def _latent_array(record: SeriesRecord, key: str) -> np.ndarray:
 
 
 class RollingZScorePreprocessing(BasePreprocessing):
-    VERSION = "0.1.0"
+    VERSION = "0.2.0"
 
     @property
     def name(self) -> str:
@@ -83,8 +86,10 @@ class RollingZScorePreprocessing(BasePreprocessing):
         window = int(params.get("window", 128))
         eps = float(params.get("eps", 1e-8))
         center = bool(params.get("center", True))
-        mean, std = _rolling_mean_std(x, window=window, center=center, eps=eps)
-        corrected = standardize((x - mean) / std)
+        offset = float(np.mean(x)) if x.size else 0.0
+        x_shifted = x - offset
+        mean_rel, std = _rolling_mean_std(x_shifted, window=window, center=center, eps=eps)
+        corrected = standardize((x_shifted - mean_rel) / std)
         return build_preprocessed_series(
             record,
             new_record_id=new_record_id,
@@ -153,7 +158,7 @@ class PolynomialDetrendPreprocessing(BasePreprocessing):
 
 
 class OracleGainPreprocessing(BasePreprocessing):
-    VERSION = "0.1.0"
+    VERSION = "0.2.0"
 
     @property
     def name(self) -> str:
@@ -184,7 +189,15 @@ class OracleGainPreprocessing(BasePreprocessing):
         eps = float(params.get("eps", 1e-8))
         gain = _latent_array(record, "gain")
         x = np.asarray(record.values, dtype=float)
-        corrected = standardize((x - float(np.mean(x))) / (gain + eps))
+        pre_mean = record.latent_components.get("pre_standardized_mean")
+        pre_std = record.latent_components.get("pre_standardized_std")
+        if pre_mean is not None and pre_std is not None:
+            sigma_raw = float(record.annotations.get("sigma", 1.0))
+            sigma = sigma_raw if (np.isfinite(sigma_raw) and sigma_raw > 0.0) else 1.0
+            z = (x / sigma) * float(pre_std) + float(pre_mean)
+            corrected = standardize(z / (gain + eps))
+        else:
+            corrected = standardize((x - float(np.mean(x))) / (gain + eps))
         return build_preprocessed_series(
             record,
             new_record_id=new_record_id,

@@ -18,11 +18,11 @@ class MultiTimescaleGenerator(BaseGenerator):
     A finite sum of exponentially-decaying components is genuinely short-memory
     (summable autocovariance, bounded spectral density at zero) so its declared
     Hurst truth is 0.5 -- there is *no* long-range dependence. The spread of
-    timescales nonetheless mimics power-law scaling over finite samples, which is
-    exactly the confound used to probe whether estimators discriminate true from
-    apparent LRD. The severity of the illusion is set primarily by ``tau_max``
-    relative to the series length (larger ``tau_max`` -> stronger apparent Hurst),
-    not by ``beta_target``; both are recorded in annotations.
+    timescales nonetheless mimics power-law scaling (approximating ``w^(-(beta_target + 1))``
+    under geometric spacing) over finite samples, which is exactly the confound used to probe
+    whether estimators discriminate true from apparent LRD. The severity of the illusion is set
+    primarily by ``tau_max`` relative to the series length (larger ``tau_max`` -> stronger apparent
+    Hurst), not by ``beta_target``; both are recorded in annotations.
     """
 
     @property

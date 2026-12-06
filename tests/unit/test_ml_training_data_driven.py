@@ -19,7 +19,6 @@ from lrdbench.estimators.data_driven import (
     MLSVREstimator,
     feature_vector,
     fixed_length_sequence,
-    standardize_series,
     train_sklearn_model,
 )
 from lrdbench.manifest import manifest_from_mapping
@@ -127,7 +126,7 @@ def test_feature_vector_cleans_non_finite_values() -> None:
 
     feats = feature_vector(x, max_lag=4)
 
-    assert feats.shape == (33,)
+    assert feats.shape == (30,)
     assert np.all(np.isfinite(feats))
 
 
@@ -151,19 +150,38 @@ def test_fixed_length_sequence_downsamples_by_block_mean_aggregation() -> None:
     assert np.allclose(out, expected, atol=1e-5)
 
 
-def test_fixed_length_sequence_factor_one_is_contiguous_crop() -> None:
-    # length <= n < 2*length -> factor 1 -> crop of the leading `length` samples.
+def test_fixed_length_sequence_non_integer_ratio_uses_full_series_step_integral() -> None:
+    # length < n < 2*length must average across the full [0, n] extent rather than cropping [:length].
     x = np.linspace(0.0, 1.0, 30)
     out = fixed_length_sequence(x, length=16)
-    expected = standardize_series(x[:16])
+    x_tail_changed = x.copy()
+    x_tail_changed[25] += 10.0
+    out_changed = fixed_length_sequence(x_tail_changed, length=16)
     assert out.shape == (16,)
-    assert np.allclose(out, expected, atol=1e-5)
+    assert not np.allclose(out, out_changed)
 
 
-def test_fixed_length_sequence_upsamples_short_series_to_target_length() -> None:
+def test_fixed_length_sequence_rejects_short_series_without_upsampling(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     out = fixed_length_sequence(np.sin(np.linspace(0.0, 6.0, 40)), length=64)
-    assert out.shape == (64,)
-    assert np.all(np.isfinite(out))
+    assert out.size == 0
+
+    if not data_driven.torch_available():
+        return
+    monkeypatch.setattr(data_driven, "torch_available", lambda: True)
+    records = [
+        _record(np.sin(np.linspace(0.0, 4.0, 64)), truth=0.5, record_id="r0"),
+        _record(np.sin(np.linspace(0.0, 4.0, 64)) + 1.0, truth=0.7, record_id="r1"),
+    ]
+    model_path = tmp_path / "cnn_short.pt"
+    data_driven.train_torch_model("MLCNN", records, params={"sequence_length": 64}, artefact_path=model_path)
+    short_fit = MLCNNEstimator(_spec("MLCNN", {"model_path": str(model_path)})).fit(
+        _record(np.sin(np.linspace(0.0, 4.0, 40)), record_id="short40")
+    )
+    assert not short_fit.valid
+    assert short_fit.failure_reason is not None
+    assert short_fit.failure_reason.startswith("series_shorter_than_sequence_length:")
 
 
 @pytest.mark.statistical
@@ -595,13 +613,105 @@ def test_train_torch_model_saves_architecture_and_round_trips(
 
 
 @requires_torch
-def test_lstm_rejects_zero_dropout_with_many_layers(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_lstm_honors_explicit_zero_dropout_and_defaults_nonzero_when_omitted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(data_driven, "torch_available", lambda: True)
 
-    model = data_driven._build_torch_model("lstm", 64, cfg={"num_layers": 3, "dropout": 0.0})
-    # _build_torch_model silently bumps dropout to 0.2 when num_layers > 1 and dropout == 0.0
-    assert model.lstm.dropout > 0.0
-    assert model.pool_dropout.p == 0.2
+    model_zero = data_driven._build_torch_model("lstm", 64, cfg={"num_layers": 3, "dropout": 0.0})
+    assert model_zero.lstm.dropout == 0.0
+    assert model_zero.pool_dropout.p == 0.0
+
+    model_default = data_driven._build_torch_model("lstm", 64, cfg={"num_layers": 3})
+    assert model_default.lstm.dropout == 0.2
+    assert model_default.pool_dropout.p == 0.2
+
+
+def test_prepare_data_driven_estimators_trains_per_variant_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = manifest_from_mapping(
+        {
+            "manifest_id": "ml-variant-train",
+            "name": "ml variant train",
+            "mode": "ground_truth",
+            "source": {
+                "type": "generator_grid",
+                "generators": [{"family": "fGn", "params": {"H": [0.5], "n": [64]}, "replicates": 1}],
+            },
+            "ml_training": {
+                "enabled": True,
+                "target_estimand": "hurst_scaling_proxy",
+                "source": {
+                    "type": "generator_grid",
+                    "generators": [
+                        {"family": "fGn", "params": {"H": [0.3, 0.7], "n": [64]}, "replicates": 1}
+                    ],
+                },
+            },
+            "estimators": [
+                {
+                    "name": "MLRandomForest",
+                    "family": "data_driven",
+                    "target_estimand": "hurst_scaling_proxy",
+                    "variants": [
+                        {"name": "shallow", "params": {"max_depth": 2}},
+                        {"name": "deep", "params": {"max_depth": 8}},
+                    ],
+                }
+            ],
+            "metrics": ["mae"],
+        }
+    )
+    seen: list[tuple[str, int, Path]] = []
+
+    def fake_train(
+        estimator_name: str,
+        records: list[SeriesRecord],
+        *,
+        params: dict[str, Any],
+        artefact_path: Path,
+    ) -> dict[str, Any]:
+        seen.append((estimator_name, int(params["max_depth"]), artefact_path))
+        artefact_path.write_bytes(b"ok")
+        return {"max_depth": params["max_depth"]}
+
+    monkeypatch.setattr("lrdbench.ml_training.train_sklearn_model", fake_train)
+    updated = prepare_data_driven_estimators(
+        manifest,
+        generators=build_default_generator_registry(),
+        contaminations=build_default_contamination_registry(),
+        run_id="run-v",
+        artefact_root=tmp_path,
+        global_seed=11,
+    )
+    assert [(s[1], s[2].name) for s in seen] == [
+        (2, "MLRandomForest__shallow.pkl"),
+        (8, "MLRandomForest__deep.pkl"),
+    ]
+    p0 = updated.estimator_specs[0].parameter_schema["_trained_model_path"]
+    p1 = updated.estimator_specs[1].parameter_schema["_trained_model_path"]
+    assert p0 != p1
+
+
+def test_feature_vector_is_length_invariant_for_cross_length_inference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not data_driven.sklearn_available():
+        return
+    monkeypatch.setattr(data_driven, "sklearn_available", lambda: True)
+    gen = build_default_generator_registry().get("fGn")
+    train_recs = [
+        gen.generate(record_id=f"tr_{i}_{h}", params={"H": h, "n": 256}, seed=100 + i, manifest_id="m")
+        for i, h in enumerate([0.3, 0.35, 0.4, 0.7, 0.75, 0.8] * 3)
+    ]
+    art = tmp_path / "svr_cross.pkl"
+    data_driven.train_sklearn_model("MLSVR", train_recs, params={"C": 10.0}, artefact_path=art)
+    est = MLSVREstimator(_spec("MLSVR", {"model_path": str(art)}))
+    low = est.fit(gen.generate(record_id="ev_low", params={"H": 0.3, "n": 4096}, seed=901, manifest_id="m"))
+    high = est.fit(gen.generate(record_id="ev_high", params={"H": 0.8, "n": 4096}, seed=902, manifest_id="m"))
+    assert low.valid and high.valid and low.point is not None and high.point is not None
+    assert high.point - low.point > 0.25
 
 
 def test_sklearn_estimator_rejects_non_finite_prediction(

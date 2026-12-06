@@ -46,7 +46,9 @@ record length can materially change results.
 
 ## Other Classical Estimators
 
-Spectral estimators target `long_memory_parameter`:
+Spectral estimators natively estimate the fractional memory parameter `d` (`long_memory_parameter`),
+and can also be mapped in a manifest via `target_estimand: hurst_scaling_proxy` (`H = d + 0.5`) or
+`target_estimand: spectral_exponent_beta` (`beta = 2d`):
 
 - `GPH`
 - `Periodogram`
@@ -109,7 +111,7 @@ automatically calibrated probabilities or hypothesis tests; they are outside the
 | `ThresholdHurstDiscriminator` | Naive baseline: a Hurst estimate (`base` = `dfa`/`gph`/`rs`) squashed through a logistic centred at `h0`. |
 | `LowFreqSpectralDiscriminator` | Local-Whittle memory parameter at a shrinking low-frequency band (true LRD keeps `d>0` as `f→0`; a bounded spectrum collapses to `d≈0`). |
 | `ScaleCrossoverDiscriminator` | Large-scale DFA slope used as an experimental persistence score; finite-sample behavior depends on scale support and the underlying timescales. |
-| `ICModelSelectDiscriminator` | Whittle-BIC model comparison of ARFIMA(0,d,0) against short-memory AR(1)/AR(2); favours LRD when the fractional model wins. |
+| `ICModelSelectDiscriminator` | Whittle-BIC model comparison of ARFIMA(0,d,0) against short-memory AR(`p`, default `[0, 1, 2]`); favours LRD when the fractional model wins. |
 
 ## Interpretation Notes
 

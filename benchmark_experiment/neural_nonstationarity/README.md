@@ -7,8 +7,10 @@ Organisation baseline: 16 November 2026. The current classical confirmation rema
 ## Start here
 
 - [Editable scope and qualification plan](protocol.tex) · [compiled PDF](protocol.pdf): target distinctions, workstream boundaries and gates before a new experiment.
-- [Classical candidate review](classical_candidate_review.tex) · [PDF](classical_candidate_review.pdf): preserved pre-seed-repair review; generator qualification remains open.
-- [Seed-policy-3 checkpoint](analysis/seed_policy_v3_preflight.json): post-repair input fingerprints and cross-path reproducibility checks, not a benchmark result.
+- [Mathematical scope and qualification notes](mathematical_notes.md): multiplicative-gain covariance proof, unified variance-trap bound, `NonstationaryLRD` case definitions and local-stationarity test scope.
+- [Classical candidate review](classical_candidate_review.tex) · [PDF](classical_candidate_review.pdf): preserved pre-seed-repair review.
+- [Seed-policy-3 checkpoint](analysis/seed_policy_v3_preflight.json): preserved post-seed-repair input fingerprints and cross-path reproducibility checks, not a benchmark result.
+- [Exact-ARFIMA & dual-RS preflight checkpoint](analysis/exact_arfima_qualification_preflight.json): post-remediation candidate validation (`17` pipelines / `408` fit jobs) with exact `davies_harte` ARFIMA and stationary AR(1) initialization, not a benchmark result.
 - [Historical run index](runs.csv): original run identities, producer versions, locations and metadata checksums.
 - [Analysis and inventory checking](analysis/README.md): a read-only verification command, not a benchmark launcher.
 - [Historical material](historical/README.md): dated research notes, legacy helpers and the recovery-only derivative export.
@@ -20,17 +22,15 @@ All indexed runs were produced by `lrdbench` 1.0.2 and have status `historical_p
 
 ## Classical candidate v2 — development only
 
-The separately versioned [development manifest](../../configs/suites/neural_nonstationary_lrd_classical_development_v2.yaml) passed public validation and dry-run: 24 prospective records, 16 pipelines and 384 fit jobs. It is a local research manifest, not a new packaged public suite or a frozen production design.
+The separately versioned [development manifest](../../configs/suites/neural_nonstationary_lrd_classical_development_v2.yaml) now configures `24` prospective records, `17` pipelines (`RS::anis_lloyd` and `RS::raw` separated alongside the temporal, spectral, geometric and wavelet comparators), and `408` fit jobs under exact `davies_harte` ARFIMA(0,d,0) simulation and stationary AR(1) initialization (`NonstationaryLRDGenerator` `0.2.0`). It is a local research manifest, not a new packaged public suite or a frozen production design.
 
-The candidate uses the pure controls and smooth/piecewise gain case families, retaining the existing moment and scale choices rather than silently selecting new optima. It fixes the geometric input representation and stale GHE option, explicitly disables both estimator and summary bootstraps, removes duplicate Periodogram aliases, and avoids old caches and leaderboards. See the review for the precise changes and exclusions.
+The candidate uses the pure controls and smooth/piecewise gain case families, retaining the existing moment and scale choices rather than silently selecting new optima. It fixes the geometric input representation and stale GHE option, explicitly disables both estimator and summary bootstraps, removes duplicate Periodogram aliases, distinguishes Anis–Lloyd from raw R/S explicitly, and avoids old caches and leaderboards. See [mathematical_notes.md](mathematical_notes.md) for the mathematical scope and mechanisms.
 
-The [pre-repair preflight record](analysis/classical_development_v2_preflight.json) contains command outputs, source/manifest hashes, prospective input seeds/value fingerprints and 64 successful point-fit checks on separate software fixtures. Those checks are not fits on the 24-record candidate panel and are not evidence of accuracy or calibration. No qualification-panel or full benchmark run has been performed, and the historical run index is unchanged.
+The preserved [pre-repair preflight record](analysis/classical_development_v2_preflight.json) contains the earlier 16-pipeline / 384-job command outputs, source/manifest hashes, prospective input seeds/value fingerprints and 64 successful point-fit checks on separate software fixtures. Those checks are not fits on the 24-record candidate panel and are not evidence of accuracy or calibration. No full qualification-panel or benchmark run has been performed, and the historical run index is unchanged.
 
-The user-approved seed repair is implemented as unreleased [seed policy 3](../../docs/reproducibility.md#seed-policy-3-unreleased). Reordering mapping keys now preserves record streams, including nested mappings and derived-record identities; ML-training and observational paths honor the global seed, and transforms retain assigned seeds in provenance. Runtime reports identify the policy explicitly.
+The user-approved seed repair is implemented as [seed policy 3](../../docs/reproducibility.md#seed-policy-3-unreleased). Reordering mapping keys now preserves record streams, including nested mappings and derived-record identities; ML-training and observational paths honor the global seed, and transforms retain assigned seeds in provenance. Runtime reports identify the policy explicitly.
 
-The [post-repair checkpoint](analysis/seed_policy_v3_preflight.json) verifies all 24 candidate IDs are retained and all 24 seeds/value hashes change from the pre-repair producer. It verifies reordering and global-seed sensitivity, stress/correction/training/observational paths, cache separation and process independence from `PYTHONHASHSEED`. Do not mix old and new prospective input fingerprints. The original v2 manifest, LaTeX/PDF review and preflight JSON remain byte-identical; their seed-order warning describes the pre-repair runtime, not the current policy.
-
-Scientific qualification remains open: the wrapper's finite-MA approximation, AR startup/normalization, usable scales and acceptance criteria still need assessment. The repair does not select exact sampling or validate nominal H labels. Do not add an ignored `method: cholesky` option and claim the wrapper now uses exact sampling.
+The preserved [seed-policy-3 checkpoint](analysis/seed_policy_v3_preflight.json) verifies all 24 candidate IDs are retained and all 24 seeds/value hashes change from the pre-repair producer. Building on that baseline without modifying the earlier preflight snapshots, the [exact-ARFIMA & dual-RS preflight checkpoint](analysis/exact_arfima_qualification_preflight.json) records `24/24` identical candidate IDs and seeds alongside updated exact `davies_harte` ARFIMA and stationary AR(1) signal hashes, verified `17`-pipeline / `408`-job validation and dry-run previews, and preserved checksums across historical confirmation artefacts. Scientific-panel execution and acceptance evaluation remain pending (`scientific_panel_executed: false`).
 
 ## Original suite inventory
 

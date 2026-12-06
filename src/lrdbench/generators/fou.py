@@ -13,13 +13,23 @@ from lrdbench.schema import ProvenanceRecord, SeriesRecord, TruthSpec
 
 
 class FOUGenerator(BaseGenerator):
+    """Fractional Ornstein-Uhlenbeck benchmark generator.
+
+    Declares ``hurst_scaling_proxy = H`` and companion ``timescale_tau = 1/(theta*dt)``.
+    Note the finite-sample scaling crossover: over scales ``s << tau`` the process resembles
+    fractional Brownian motion paths (spectrum ``S(w) ~ w^(-(2H+1))``), whereas over
+    ``s >> tau`` mean reversion induces stationary fGn-like increments/damping
+    (``S(w) ~ w^(1-2H)``) with algebraic covariance tail ``~ k^(2H-2)`` for ``H != 0.5``
+    (Cheridito, Kawaguchi & Maejima 2003).
+    """
+
     @property
     def family(self) -> str:
         return "fOU"
 
     @property
     def version(self) -> str:
-        return "0.1.0"
+        return "0.2.0"
 
     def generate(
         self,
@@ -35,6 +45,7 @@ class FOUGenerator(BaseGenerator):
         sigma = float(params.get("sigma", 1.0))
         dt = float(params.get("dt", 1.0))
         burnin = int(params["burnin"]) if params.get("burnin") is not None else None
+        method = str(params.get("method", "euler"))
         rng = np.random.default_rng(seed)
         x = simulate_fou(
             n,
@@ -44,6 +55,7 @@ class FOUGenerator(BaseGenerator):
             sigma=sigma,
             dt=dt,
             burnin=burnin,
+            method=method,
         )
         truth = TruthSpec(
             process_family=self.family,
@@ -54,21 +66,25 @@ class FOUGenerator(BaseGenerator):
                 "theta": theta,
                 "dt": dt,
                 "burnin": burnin,
+                "method": method,
             },
             notes=(
                 "Fractional Ornstein-Uhlenbeck process driven by fGn increments. The declared "
-                "target is the driving Hurst scaling proxy; mean reversion affects large scales."
+                "target is the driving Hurst scaling proxy; mean reversion induces a crossover "
+                "around tau = 1/(theta*dt) from local path scaling (s << tau) to asymptotic "
+                "stationary damping (s >> tau, Cheridito et al. 2003 algebraic tail k^(2H-2))."
             ),
         )
         # Companion truth: the mean-reversion timescale in samples. The discrete
         # scheme uses rho = exp(-theta*dt) (see simulate_fou), so the ACF of the
         # OU part decays as rho^k = exp(-k / tau) with tau = 1/(theta*dt). This is
         # exact only for H = 0.5 (plain OU, single-exponential ACF); for H != 0.5
-        # the fGn-coloured innovations make the exponential fit approximate.
+        # the fGn-coloured innovations induce Cheridito et al. (2003) algebraic
+        # tail decay ~ k^(2H-2), making the exponential fit approximate.
         tau_samples = 1.0 / (theta * dt)
         tau_note = "tau = 1/(theta*dt) samples (mean reversion)"
         if abs(hurst - 0.5) > 1e-9:
-            tau_note += "; approximate for H != 0.5 (fGn-coloured innovations)"
+            tau_note += "; approximate for H != 0.5 (algebraic tail ~ k^(2H-2) per Cheridito et al. 2003)"
         additional_truths = (
             TruthSpec(
                 process_family=self.family,
@@ -96,6 +112,7 @@ class FOUGenerator(BaseGenerator):
             "theta": theta,
             "sigma": sigma,
             "dt": dt,
+            "simulation_method": method,
         }
         if burnin is not None:
             ann["burnin"] = burnin

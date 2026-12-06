@@ -48,11 +48,18 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["record_id"],
             "properties": {
               "record_id": { "type": "string" },
               "path": { "type": "string" },
-              "value_column": { "type": "string" }
+              "value_column": { "type": "string" },
+              "time_column": { "type": "string" },
+              "sampling_rate": { "type": "number", "exclusiveMinimum": 0 },
+              "missing_policy": { "type": "string", "enum": ["drop", "error"] },
+              "values": {
+                "type": "array",
+                "items": { "type": "number" }
+              },
+              "metadata": { "type": "object" }
             }
           }
         }
@@ -82,6 +89,7 @@
       "properties": {
         "include_raw": { "type": "boolean" },
         "sensitivity_eps": { "type": "number" },
+        "sensitivity_mode": { "type": "string", "enum": ["perturbations", "scale"] },
         "operators": {
           "type": "array",
           "items": {
@@ -171,6 +179,7 @@
           "type": "array",
           "items": { "type": "string" }
         },
+        "leaderboards": { "$ref": "#/properties/leaderboards" },
         "export_root": { "type": "string" },
         "figure_set": {
           "type": "array",
@@ -182,7 +191,9 @@
         },
         "include_raw_exports": { "type": "boolean" },
         "include_provenance": { "type": "boolean" },
-        "include_environment": { "type": "boolean" }
+        "include_environment": { "type": "boolean" },
+        "naming_policy": { "type": "string" },
+        "compression_policy": { "type": ["string", "null"] }
       }
     },
     "execution": {

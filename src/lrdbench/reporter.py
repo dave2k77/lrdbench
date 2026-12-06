@@ -16,6 +16,7 @@ import pandas as pd
 
 from lrdbench.enums import BenchmarkMode
 from lrdbench.interfaces import BaseReporter
+from lrdbench.output_contract import PUBLIC_OUTPUT_CONTRACT
 from lrdbench.paired_metrics import STRESS_PAIR_METRICS
 from lrdbench.schema import (
     ArtefactRecord,
@@ -342,7 +343,8 @@ class SimpleHtmlCsvReporter(BaseReporter):
             )
 
         run_summary_path = tables / "run_summary.csv"
-        pd.DataFrame(
+        _write_csv_rows(
+            run_summary_path,
             [
                 {
                     "run_id": run_id,
@@ -350,8 +352,9 @@ class SimpleHtmlCsvReporter(BaseReporter):
                     "benchmark_name": manifest.name,
                     "mode": manifest.mode.value,
                 }
-            ]
-        ).to_csv(run_summary_path, index=False)
+            ],
+            PUBLIC_OUTPUT_CONTRACT["required_columns"]["tables/run_summary.csv"],
+        )
         _record_artifact(
             artefact_id=f"{run_id}_run_summary",
             artefact_type="metric_export",
@@ -360,7 +363,8 @@ class SimpleHtmlCsvReporter(BaseReporter):
         )
 
         estimator_metadata_path = tables / "estimator_metadata.csv"
-        pd.DataFrame(
+        _write_csv_rows(
+            estimator_metadata_path,
             [
                 {
                     "estimator_name": e.name,
@@ -373,8 +377,9 @@ class SimpleHtmlCsvReporter(BaseReporter):
                     "version": e.version,
                 }
                 for e in manifest.estimator_specs
-            ]
-        ).to_csv(estimator_metadata_path, index=False)
+            ],
+            PUBLIC_OUTPUT_CONTRACT["required_columns"]["tables/estimator_metadata.csv"],
+        )
         _record_artifact(
             artefact_id=f"{run_id}_estimator_metadata_csv",
             artefact_type="estimator_metadata",
@@ -417,7 +422,8 @@ class SimpleHtmlCsvReporter(BaseReporter):
         # Aggregate metrics table: per-stratum rows plus balanced-global summaries.
         agg = list(metrics.aggregate)
         agg_path = tables / "per_stratum_metrics.csv"
-        pd.DataFrame(
+        _write_csv_rows(
+            agg_path,
             [
                 {
                     "estimator_name": m.estimator_name,
@@ -427,8 +433,9 @@ class SimpleHtmlCsvReporter(BaseReporter):
                     "metadata_json": json.dumps(dict(m.metadata), sort_keys=True),
                 }
                 for m in agg
-            ]
-        ).to_csv(agg_path, index=False)
+            ],
+            PUBLIC_OUTPUT_CONTRACT["required_columns"]["tables/per_stratum_metrics.csv"],
+        )
         _record_artifact(
             artefact_id=f"{run_id}_metrics_csv",
             artefact_type="metric_export",
@@ -575,7 +582,11 @@ class SimpleHtmlCsvReporter(BaseReporter):
                 if m.record_id is not None and m.metric_name in _STRESS_METRIC_NAMES
             ]
             stress_path = tables / "stress_metrics.csv"
-            pd.DataFrame(stress_rows).to_csv(stress_path, index=False)
+            _write_csv_rows(
+                stress_path,
+                stress_rows,
+                PUBLIC_OUTPUT_CONTRACT["required_columns"]["tables/stress_metrics.csv"],
+            )
             _record_artifact(
                 artefact_id=f"{run_id}_stress_metrics_csv",
                 artefact_type="metric_export",

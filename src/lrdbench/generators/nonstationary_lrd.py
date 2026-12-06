@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -24,10 +25,24 @@ def _ar1_process(
     *,
     innovation: str = "gaussian",
 ) -> np.ndarray:
-    eps = rng.standard_t(df=3.0, size=n) if innovation == "student_t" else rng.standard_normal(n)
+    phi_f = float(phi)
+    if not np.isfinite(phi_f) or abs(phi_f) >= 1.0:
+        raise ValueError("ar_phi must be finite with |phi| < 1 for stationary AR(1)")
     x = np.zeros(n, dtype=float)
-    for i in range(1, n):
-        x[i] = float(phi) * x[i - 1] + eps[i]
+    if innovation == "student_t":
+        burn = max(64, int(math.ceil(20.0 / max(1e-3, 1.0 - abs(phi_f)))))
+        eps = rng.standard_t(df=3.0, size=n + burn)
+        cur = 0.0
+        for i in range(burn):
+            cur = phi_f * cur + eps[i]
+        x[0] = cur
+        for i in range(1, n):
+            x[i] = phi_f * x[i - 1] + eps[burn + i]
+    else:
+        eps = rng.standard_normal(n)
+        x[0] = eps[0] / math.sqrt(1.0 - phi_f * phi_f)
+        for i in range(1, n):
+            x[i] = phi_f * x[i - 1] + eps[i]
     return _standardize(x)
 
 
@@ -172,7 +187,7 @@ class NonstationaryLRDGenerator(BaseGenerator):
 
     @property
     def version(self) -> str:
-        return "0.1.0"
+        return "0.2.0"
 
     def generate(
         self,
@@ -182,6 +197,10 @@ class NonstationaryLRDGenerator(BaseGenerator):
         seed: int | None,
         manifest_id: str | None,
     ) -> SeriesRecord:
+        if "method" in params:
+            raise ValueError(
+                "use 'arfima_method' instead of 'method' in NonstationaryLRD params"
+            )
         n = int(params["n"])
         if n < 16:
             raise ValueError("n must be at least 16 for NonstationaryLRD")
@@ -197,9 +216,12 @@ class NonstationaryLRDGenerator(BaseGenerator):
         ar_phi = float(params.get("ar_phi", 0.35))
         noise_scale = float(params.get("noise_scale", 0.04))
         sigma = float(params.get("sigma", 1.0))
+        arfima_method = str(params.get("arfima_method", "davies_harte"))
         rng = np.random.default_rng(seed)
 
-        lrd = _standardize(simulate_arfima_zero_d_zero(n, hurst - 0.5, rng, sigma=1.0))
+        lrd = _standardize(
+            simulate_arfima_zero_d_zero(n, hurst - 0.5, rng, sigma=1.0, method=arfima_method)
+        )
         short = _ar1_process(n, ar_phi, rng)
         gain = np.ones(n, dtype=float)
         drift = np.zeros(n, dtype=float)
@@ -354,6 +376,7 @@ class NonstationaryLRDGenerator(BaseGenerator):
             "target_H": float(target_h),
             "gain_amplitude": gain_amplitude,
             "ar_phi": ar_phi,
+            "arfima_method": arfima_method,
             "noise_scale": noise_scale,
             "sigma": sigma,
             "latent_gain_mean": float(np.mean(gain)),

@@ -41,6 +41,7 @@ estimators:
     supports_ci: false
     params:
       n_scales: 18
+      input_representation: increments
   - name: WaveletOLS
     family: wavelet
     target_estimand: hurst_scaling_proxy

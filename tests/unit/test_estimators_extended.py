@@ -84,7 +84,7 @@ def test_data_driven_preprocessing_is_fixed_shape_and_finite() -> None:
     x = np.sin(np.linspace(0.0, 12.0, 127))
     feats = feature_vector(x, max_lag=8)
     seq = fixed_length_sequence(x, length=64)
-    assert feats.shape == (37,)
+    assert feats.shape == (34,)
     assert seq.shape == (64,)
     assert np.all(np.isfinite(feats))
     assert np.all(np.isfinite(seq))
@@ -127,24 +127,74 @@ def test_fgn_hurst_estimators_near_truth() -> None:
     x = simulate_fgn(n, h_true, rng, sigma=1.0)
     rec = _record(x)
     reg = build_default_estimator_registry()
-    for est_name, target in (
-        ("DFA", "hurst_scaling_proxy"),
-        ("DMA", "hurst_scaling_proxy"),
-        ("WaveletOLS", "hurst_scaling_proxy"),
-    ):
+    cases: tuple[tuple[str, str, bool, dict[str, object]], ...] = (
+        ("RS", "temporal", False, {"n_bootstrap": 0, "anis_lloyd": True}),
+        ("DFA", "temporal", True, {"n_bootstrap": 30, "bootstrap_block_len": 64}),
+        ("DMA", "temporal", True, {"n_bootstrap": 30, "bootstrap_block_len": 64}),
+        ("WaveletAbryVeitch", "wavelet", False, {"n_bootstrap": 0}),
+        ("WaveletBardet", "wavelet", False, {"n_bootstrap": 0}),
+        ("WaveletOLS", "wavelet", True, {"n_bootstrap": 30, "bootstrap_block_len": 64}),
+        ("WaveletWhittle", "wavelet", False, {"n_bootstrap": 0}),
+        ("Variance", "temporal", False, {"n_bootstrap": 0}),
+        ("AbsoluteMoment", "temporal", False, {"n_bootstrap": 0}),
+        ("VarianceResidual", "temporal", False, {"n_bootstrap": 0}),
+        ("Higuchi", "geometric", False, {"n_bootstrap": 0, "input_representation": "increments"}),
+        ("GHE", "geometric", False, {"n_bootstrap": 0, "input_representation": "increments"}),
+    )
+    for est_name, family, supports_ci, params in cases:
         spec = EstimatorSpec(
             name=est_name,
-            family="temporal" if est_name != "WaveletOLS" else "wavelet",
-            target_estimand=target,
+            family=family,
+            target_estimand="hurst_scaling_proxy",
             assumptions=(),
-            supports_ci=True,
+            supports_ci=supports_ci,
             supports_diagnostics=True,
-            parameter_schema={"n_bootstrap": 30, "bootstrap_block_len": 64},
+            parameter_schema=params,
         )
         out = reg.get(est_name)(spec).fit(rec)
         assert out.valid, (est_name, out.failure_reason)
         assert out.point is not None
-        assert abs(float(out.point) - h_true) < 0.45
+        assert abs(float(out.point) - h_true) < 0.12, (est_name, out.point)
+
+
+def test_fgn_hurst_estimators_monotonic_across_regimes() -> None:
+    reg = build_default_estimator_registry()
+    cases: tuple[tuple[str, str, dict[str, object]], ...] = (
+        ("RS", "temporal", {"n_bootstrap": 0, "anis_lloyd": True}),
+        ("DFA", "temporal", {"n_bootstrap": 0}),
+        ("DMA", "temporal", {"n_bootstrap": 0}),
+        ("WaveletAbryVeitch", "wavelet", {"n_bootstrap": 0}),
+        ("WaveletBardet", "wavelet", {"n_bootstrap": 0}),
+        ("WaveletOLS", "wavelet", {"n_bootstrap": 0}),
+        ("WaveletWhittle", "wavelet", {"n_bootstrap": 0}),
+        ("Variance", "temporal", {"n_bootstrap": 0}),
+        ("AbsoluteMoment", "temporal", {"n_bootstrap": 0}),
+        ("VarianceResidual", "temporal", {"n_bootstrap": 0}),
+        ("Higuchi", "geometric", {"n_bootstrap": 0, "input_representation": "increments"}),
+        ("GHE", "geometric", {"n_bootstrap": 0, "input_representation": "increments"}),
+    )
+    by_h: dict[float, dict[str, float]] = {}
+    for h_true in (0.30, 0.50, 0.80):
+        x = simulate_fgn(4096, h_true, np.random.default_rng(100), sigma=1.0)
+        rec = _record(x)
+        by_h[h_true] = {}
+        for est_name, family, params in cases:
+            spec = EstimatorSpec(
+                name=est_name,
+                family=family,
+                target_estimand="hurst_scaling_proxy",
+                assumptions=(),
+                supports_ci=False,
+                supports_diagnostics=False,
+                parameter_schema=params,
+            )
+            out = reg.get(est_name)(spec).fit(rec)
+            assert out.valid and out.point is not None, (est_name, h_true, out.failure_reason)
+            by_h[h_true][est_name] = float(out.point)
+
+    for est_name, _, _ in cases:
+        low, mid, high = by_h[0.30][est_name], by_h[0.50][est_name], by_h[0.80][est_name]
+        assert low < mid < high, (est_name, low, mid, high)
 
 
 def test_aggregation_hurst_estimators_fit_valid_on_fgn() -> None:
@@ -274,7 +324,7 @@ def test_gph_honours_bandwidth_parameter() -> None:
 def test_arfima_d_estimators_finite() -> None:
     rng = np.random.default_rng(7)
     d_true = 0.25
-    x = simulate_arfima_zero_d_zero(2048, d_true, rng, sigma=1.0)
+    x = simulate_arfima_zero_d_zero(4096, d_true, rng, sigma=1.0)
     rec = _record(x)
     reg = build_default_estimator_registry()
     for est_name in ("GPH", "Periodogram", "WhittleMLE", "ModifiedLocalWhittle"):
@@ -290,7 +340,7 @@ def test_arfima_d_estimators_finite() -> None:
         out = reg.get(est_name)(spec).fit(rec)
         assert out.valid, (est_name, out.failure_reason)
         assert out.point is not None
-        assert -0.49 < float(out.point) < 0.49
+        assert abs(float(out.point) - d_true) < 0.10, (est_name, out.point)
 
 
 def test_wavelet_estimators_return_bounded_points_on_fgn() -> None:

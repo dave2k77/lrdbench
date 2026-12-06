@@ -87,19 +87,21 @@ def test_candidate_keeps_existing_moment_and_scale_choices_explicit(repo_root: P
     for old_spec in old.estimator_specs:
         if old_spec.name.startswith("Periodogram::"):
             continue
+        target_name = "RS::anis_lloyd" if old_spec.name == "RS" else old_spec.name
         for key, value in old_spec.parameter_schema.items():
             if key != "flat_slope_tol":
-                assert specs[old_spec.name].parameter_schema[key] == value
+                assert specs[target_name].parameter_schema[key] == value
     ghe = specs["GHE"].parameter_schema
     assert ghe.get("q") == 2.0
     assert "h_max" in ghe and ghe["h_max"] is None
     assert "flat_slope_tol" not in ghe
-    assert specs["RS"].parameter_schema["use_anis_lloyd_correction"] is True
+    assert specs["RS::anis_lloyd"].parameter_schema["use_anis_lloyd_correction"] is True
+    assert specs["RS::raw"].parameter_schema["use_anis_lloyd_correction"] is False
 
 
 def test_candidate_does_not_count_periodogram_aliases_as_extra_methods(repo_root: Path) -> None:
     manifest = load_manifest(repo_root / CANDIDATE)
     names = {s.name for s in manifest.estimator_specs}
     assert not any(name.startswith("Periodogram::") for name in names)
-    assert {"GPH::narrow_low_band", "GPH::wider_low_band"}.issubset(names)
-    assert len(names) == len(manifest.estimator_specs) == 16
+    assert {"GPH::narrow_low_band", "GPH::wider_low_band", "RS::anis_lloyd", "RS::raw"}.issubset(names)
+    assert len(names) == len(manifest.estimator_specs) == 17

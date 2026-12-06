@@ -1,12 +1,28 @@
 from __future__ import annotations
 
+import math
+from dataclasses import replace
+
 import numpy as np
 import pywt
 from scipy.optimize import minimize_scalar
+from scipy.special import polygamma, psi
 
 from lrdbench.estimators._fit_utils import fit_with_block_bootstrap
 from lrdbench.interfaces import BaseEstimator
 from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
+
+
+def _wavelet_min_length(
+    wavelet: str,
+    j_drop_high: int,
+    j_drop_low: int,
+    *,
+    min_retained_octaves: int = 3,
+) -> int:
+    dec_len = int(pywt.Wavelet(wavelet).dec_len)
+    j_req = max(3, int(j_drop_high) + int(j_drop_low) + int(min_retained_octaves))
+    return int(max(128, (dec_len - 1) * (1 << j_req)))
 
 
 def _collect_detail_scales(
@@ -98,18 +114,18 @@ def _hurst_from_log2_slope(slope: float | None) -> float | None:
     return float(h)
 
 
-def _wavelet_whittle_h(
+def _wavelet_whittle_fit(
     x: np.ndarray,
     *,
     wavelet: str,
     j_drop_high: int,
     j_drop_low: int,
-) -> float | None:
+) -> tuple[float | None, bool]:
     packed = _collect_detail_scales(
         x, wavelet=wavelet, j_drop_high=j_drop_high, j_drop_low=j_drop_low
     )
     if packed is None:
-        return None
+        return None, False
     j_arr, v_arr, n_arr = packed
 
     def nll(h: float) -> float:
@@ -130,8 +146,90 @@ def _wavelet_whittle_h(
 
     res = minimize_scalar(nll, bounds=(0.06, 0.994), method="bounded")
     if not res.success or not np.isfinite(res.fun):
+        return None, False
+    boundary_hit = bool(res.x <= 0.06 + 1e-4 or res.x >= 0.994 - 1e-4)
+    return float(np.clip(res.x, 1e-4, 1.0 - 1e-4)), boundary_hit
+
+
+def _wavelet_whittle_h(
+    x: np.ndarray,
+    *,
+    wavelet: str,
+    j_drop_high: int,
+    j_drop_low: int,
+) -> float | None:
+    est, _ = _wavelet_whittle_fit(
+        x, wavelet=wavelet, j_drop_high=j_drop_high, j_drop_low=j_drop_low
+    )
+    return est
+
+
+def _abry_veitch_hurst(
+    x: np.ndarray,
+    *,
+    wavelet: str,
+    j_drop_high: int,
+    j_drop_low: int,
+) -> float | None:
+    """Exact Abry & Veitch (1998) wavelet estimator with interior DWT and chi2 WLS.
+
+    Uses boundary-free ``mode="valid"`` Mallat interior pyramid (preserving all
+    vanishing moments of ``wavelet`` against polynomial trends), uncentered mean
+    detail energy ``mu_j = mean(d_{j,k}^2)``, Gaussian chi2 digamma bias
+    correction ``g_j = psi(n_j/2)/ln(2) - log2(n_j/2)``, and inverse-variance
+    trigamma weights ``w_j = ln(2)^2 / psi_1(n_j/2)``.
+    """
+    arr = np.asarray(x, dtype=float)
+    if arr.ndim != 1 or arr.size < 128 or not np.isfinite(arr).all():
         return None
-    return float(np.clip(res.x, 1e-4, 1.0 - 1e-4))
+    arr = arr - float(np.mean(arr))
+    if not np.any(arr):
+        return None
+    w = pywt.Wavelet(wavelet)
+    lo_filter = np.asarray(w.dec_lo, dtype=float)
+    hi_filter = np.asarray(w.dec_hi, dtype=float)
+    approx = arr
+    raw_details: list[np.ndarray] = []
+    while approx.size >= w.dec_len:
+        detail = np.convolve(approx, hi_filter, mode="valid")[::2]
+        if detail.size < 2:
+            break
+        raw_details.append(detail)
+        approx = np.convolve(approx, lo_filter, mode="valid")[::2]
+    n_levels = len(raw_details)
+    if n_levels < 3:
+        return None
+    j_keep: list[float] = []
+    y_keep: list[float] = []
+    w_keep: list[float] = []
+    ln2 = math.log(2.0)
+    for idx, d_arr in enumerate(raw_details):
+        level = idx + 1
+        if level <= j_drop_high or level > n_levels - j_drop_low:
+            continue
+        nj = int(d_arr.size)
+        if nj < 2:
+            continue
+        mu_hat = max(float(np.mean(d_arr * d_arr)), 1e-30)
+        z = 0.5 * float(nj)
+        g_j = float(psi(z)) / ln2 - math.log2(z)
+        w_j = (ln2 * ln2) / max(float(polygamma(1, z)), 1e-20)
+        j_keep.append(float(level))
+        y_keep.append(math.log2(mu_hat) - g_j)
+        w_keep.append(w_j)
+    if len(j_keep) < 3:
+        return None
+    j_vec = np.asarray(j_keep, dtype=float)
+    y_vec = np.asarray(y_keep, dtype=float)
+    w_vec = np.asarray(w_keep, dtype=float)
+    w_vec = w_vec / float(np.sum(w_vec))
+    jm = float(np.sum(w_vec * j_vec))
+    ym = float(np.sum(w_vec * y_vec))
+    denom = float(np.sum(w_vec * (j_vec - jm) ** 2))
+    if denom < 1e-20:
+        return None
+    slope = float(np.sum(w_vec * (j_vec - jm) * (y_vec - ym)) / denom)
+    return _hurst_from_log2_slope(slope)
 
 
 def _wavelet_jensen_h(
@@ -140,11 +238,15 @@ def _wavelet_jensen_h(
     wavelet: str,
     fine_band: tuple[int, int],
     coarse_band: tuple[int, int],
-) -> float | None:
-    """Two-band linear bias correction (Jensen-style extrapolation on log-scale slopes)."""
+) -> tuple[float | None, bool, float | None]:
+    """Heuristic two-band linear slope extrapolation on log-scale wavelet slopes.
+
+    Not an implementation of the Jensen (1999) frequency/wavelet MLE; retains
+    the registry name ``WaveletJensen`` for backwards manifest compatibility.
+    """
     x = np.asarray(x, dtype=float)
     if x.size < 256:
-        return None
+        return None, False, None
 
     def band_slope(lo: int, hi: int) -> float | None:
         packed = _collect_detail_scales(x, wavelet=wavelet, j_drop_high=0, j_drop_low=0)
@@ -161,15 +263,17 @@ def _wavelet_jensen_h(
     h1 = _hurst_from_log2_slope(s1)
     h2 = _hurst_from_log2_slope(s2)
     if h1 is None or h2 is None:
-        return None
-    h_lin = 2.0 * h1 - h2
-    return float(np.clip(h_lin, 1e-4, 1.0 - 1e-4))
+        return None, False, None
+    h_raw = float(2.0 * h1 - h2)
+    h_clipped = float(np.clip(h_raw, 1e-4, 1.0 - 1e-4))
+    clipped = abs(h_clipped - h_raw) > 1e-12
+    return h_clipped, clipped, h_raw
 
 
 class WaveletAbryVeitchEstimator(BaseEstimator):
-    """Abry–Veitch-type log-scale regression on wavelet detail variances (Hurst proxy)."""
+    """Abry & Veitch (1998) interior-DWT digamma/trigamma WLS log-scale estimator."""
 
-    VERSION = "0.3.0"
+    VERSION = "0.4.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -182,21 +286,18 @@ class WaveletAbryVeitchEstimator(BaseEstimator):
         params = dict(self._spec.parameter_schema)
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 2))
-        j_lo = int(params.get("j_drop_low", 2))
+        j_lo = int(params.get("j_drop_low", 0))
+        min_n = _wavelet_min_length(wavelet, j_hi, j_lo)
 
         def stat(z: np.ndarray) -> float | None:
-            packed = _collect_detail_scales(z, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo)
-            if packed is None:
-                return None
-            j, v, _ = packed
-            return _hurst_from_log2_slope(_ols_slope_log2(j, v))
+            return _abry_veitch_hurst(z, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo)
 
         return fit_with_block_bootstrap(
             record,
             self._spec,
             statistic=stat,
             estimator_version=self.VERSION,
-            failure_reason="insufficient_signal_for_wavelet_av",
+            failure_reason=f"insufficient_signal_for_wavelet_av:min_n={min_n}",
             seed_offset=401,
             unbounded_hurst=True,
         )
@@ -219,6 +320,7 @@ class WaveletBardetEstimator(BaseEstimator):
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 1))
         j_lo = int(params.get("j_drop_low", 2))
+        min_n = _wavelet_min_length(wavelet, j_hi, j_lo)
 
         def stat(z: np.ndarray) -> float | None:
             packed = _collect_detail_scales(z, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo)
@@ -232,7 +334,7 @@ class WaveletBardetEstimator(BaseEstimator):
             self._spec,
             statistic=stat,
             estimator_version=self.VERSION,
-            failure_reason="insufficient_signal_for_wavelet_bardet",
+            failure_reason=f"insufficient_signal_for_wavelet_bardet:min_n={min_n}",
             seed_offset=503,
             unbounded_hurst=True,
         )
@@ -255,6 +357,7 @@ class WaveletOLSEstimator(BaseEstimator):
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 1))
         j_lo = int(params.get("j_drop_low", 1))
+        min_n = _wavelet_min_length(wavelet, j_hi, j_lo)
 
         def stat(z: np.ndarray) -> float | None:
             packed = _collect_detail_scales(z, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo)
@@ -268,16 +371,16 @@ class WaveletOLSEstimator(BaseEstimator):
             self._spec,
             statistic=stat,
             estimator_version=self.VERSION,
-            failure_reason="insufficient_signal_for_wavelet_ols",
+            failure_reason=f"insufficient_signal_for_wavelet_ols:min_n={min_n}",
             seed_offset=607,
             unbounded_hurst=True,
         )
 
 
 class WaveletJensenEstimator(BaseEstimator):
-    """Two-band wavelet slope extrapolation (Jensen-style bias reduction)."""
+    """Heuristic two-band wavelet slope extrapolation (not Jensen 1999 MLE)."""
 
-    VERSION = "0.3.0"
+    VERSION = "0.3.1"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -293,26 +396,48 @@ class WaveletJensenEstimator(BaseEstimator):
         cb = params.get("coarse_band", (4, 6))
         fine_band = (int(fb[0]), int(fb[1]))
         coarse_band = (int(cb[0]), int(cb[1]))
+        min_n = max(256, int(pywt.Wavelet(wavelet).dec_len - 1) * (2 ** max(fine_band[1], coarse_band[1])))
 
         def stat(z: np.ndarray) -> float | None:
-            return _wavelet_jensen_h(
+            val, _, _ = _wavelet_jensen_h(
                 z, wavelet=wavelet, fine_band=fine_band, coarse_band=coarse_band
             )
+            return val
 
-        return fit_with_block_bootstrap(
+        result = fit_with_block_bootstrap(
             record,
             self._spec,
             statistic=stat,
             estimator_version=self.VERSION,
-            failure_reason="insufficient_signal_for_wavelet_jensen",
+            failure_reason=f"insufficient_signal_for_wavelet_jensen:min_n={min_n}",
             seed_offset=709,
+        )
+        if not result.valid:
+            return result
+        _, clipped, h_raw = _wavelet_jensen_h(
+            record.values, wavelet=wavelet, fine_band=fine_band, coarse_band=coarse_band
+        )
+        outside = h_raw is not None and not (0.0 < h_raw < 1.0)
+        warnings_t = result.warnings
+        if clipped:
+            warnings_t += ("estimate_outside_nominal_hurst_range",)
+        return replace(
+            result,
+            warnings=warnings_t,
+            diagnostics={
+                **result.diagnostics,
+                "point_clipped": clipped,
+                "unclipped_point": h_raw,
+                "outside_nominal_hurst_range": outside,
+                "clip_bounds": (1e-4, 1.0 - 1e-4),
+            },
         )
 
 
 class WaveletWhittleEstimator(BaseEstimator):
     """Wavelet-domain Gaussian Whittle-type fit to detail variances across scales."""
 
-    VERSION = "0.3.0"
+    VERSION = "0.3.1"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -326,15 +451,32 @@ class WaveletWhittleEstimator(BaseEstimator):
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 1))
         j_lo = int(params.get("j_drop_low", 1))
+        min_n = _wavelet_min_length(wavelet, j_hi, j_lo)
 
         def stat(z: np.ndarray) -> float | None:
             return _wavelet_whittle_h(z, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo)
 
-        return fit_with_block_bootstrap(
+        result = fit_with_block_bootstrap(
             record,
             self._spec,
             statistic=stat,
             estimator_version=self.VERSION,
-            failure_reason="insufficient_signal_for_wavelet_whittle",
+            failure_reason=f"insufficient_signal_for_wavelet_whittle:min_n={min_n}",
             seed_offset=811,
+        )
+        if not result.valid:
+            return result
+        _, boundary_hit = _wavelet_whittle_fit(
+            record.values, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo
+        )
+        warnings_t = result.warnings + (("wavelet_whittle_boundary_hit",) if boundary_hit else ())
+        return replace(
+            result,
+            warnings=warnings_t,
+            diagnostics={
+                **result.diagnostics,
+                "optimization_bounds": (0.06, 0.994),
+                "optimization_boundary_hit": boundary_hit,
+                "point_clipped": False,
+            },
         )

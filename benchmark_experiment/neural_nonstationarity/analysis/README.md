@@ -54,6 +54,10 @@ Focused regression command:
 .venv-linux/bin/python -m pytest tests/unit/test_seed_canonicalization.py -q -o addopts=''
 ```
 
+## Post-exact-ARFIMA and dual-RS qualification checkpoint
+
+[exact_arfima_qualification_preflight.json](exact_arfima_qualification_preflight.json) records the updated checkpoint after upgrading `NonstationaryLRDGenerator` (`0.2.0`) to exact `davies_harte` ARFIMA(0,d,0) simulation and exact stationary AR(1) initialization and splitting `RS` into `RS::anis_lloyd` and `RS::raw` (`17` pipelines, `408` fit jobs across `24` candidate records). All `24/24` `record_id` values and `seed` values match `seed_policy_v3_preflight.json`, while little-endian `float64` signal SHA-256 digests reflect the exact ARFIMA/AR(1) simulation. The preserved pre-repair and seed-policy-3 preflight JSON files, LaTeX/PDF documents, historical `runs.csv`, and audited confirmation artefacts remain byte-identical; see [../mathematical_notes.md](../mathematical_notes.md) for mathematical scope. The full scientific-development panel remains unexecuted (`scientific_panel_executed: false`).
+
 ## Analysis boundary
 
 No reanalysis of historical numerical results or benchmark-launch script is introduced here. Use the package runner once a new protocol is qualified; keep reusable algorithms under `src/lrdbench/` and canonical inputs under `configs/suites/`.

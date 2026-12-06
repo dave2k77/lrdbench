@@ -93,7 +93,7 @@ Interpretation in this mode should focus on how estimator performance changes un
 Observational mode supports stability-oriented metrics such as:
 
 - within-record instability;
-- preprocessing sensitivity;
+- preprocessing sensitivity (by default `sensitivity_mode: perturbations` measuring point-estimate shifts across truth-free `linear_detrend`, `winsorize_1pct`, and `edge_trim_5pct` perturbations; `sensitivity_mode: scale` remains optional);
 - resampling variability;
 - observational failure rate;
 - runtime and validity summaries.

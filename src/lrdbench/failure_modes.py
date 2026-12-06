@@ -16,7 +16,7 @@ FAILURE_MODES: tuple[FailureMode, ...] = (
         code="insufficient_signal",
         label="Insufficient signal",
         description="Estimator input is too short, degenerate, or otherwise lacks usable scale support.",
-        reason_prefixes=("insufficient_signal_for_",),
+        reason_prefixes=("insufficient_signal_for_", "series_shorter_than_"),
     ),
     FailureMode(
         code="estimator_exception",
@@ -34,7 +34,13 @@ FAILURE_MODES: tuple[FailureMode, ...] = (
         code="invalid_fit",
         label="Invalid fit",
         description="Estimator returned no admissible point estimate for reasons not covered above.",
-        reason_prefixes=(),
+        reason_prefixes=(
+            "acf_has_no_finite_decay_timescale",
+            "missing_optional_dependency:",
+            "missing_trained_model_path",
+            "non_finite_prediction",
+            "input_representation_must_be_",
+        ),
     ),
 )
 

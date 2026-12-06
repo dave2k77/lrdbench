@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import time
+from dataclasses import replace
 
 import numpy as np
 from scipy.special import gammaln
 
-from lrdbench.bootstrap import bootstrap_statistic_distribution, symmetric_percentile_cis
 from lrdbench.estimators._fit_utils import fit_with_block_bootstrap
 from lrdbench.interfaces import BaseEstimator
 from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
@@ -75,9 +74,12 @@ def _rs_hurst_proxy(
 
     Args:
         x: Input time series.
-        use_correction: If ``True``, apply the Anis-Lloyd finite-sample correction
-            for Gaussian white noise. This reduces the well-known upward bias near
-            ``H = 0.5`` and for small sample sizes.
+        use_correction: If ``True``, normalize each scale's average R/S by the
+            Anis-Lloyd (1976) white-noise expectation ``E[R/S]_{H=0.5}`` and add
+            ``0.5`` to the slope. Because that baseline corresponds specifically to
+            ``H = 0.5``, enabling it typically introduces downward finite-sample
+            bias (roughly ``-0.05`` to ``-0.11``) for strong LRD (``H >= 0.70``;
+            Weron 2002). Keep ``False`` for raw R/S slopes or enroll both variants.
         min_scale: Minimum subseries length used for the log-log scaling fit.
         max_scale: Maximum subseries length. Defaults to ``n // 2`` and is capped
             at ``n // 2`` so each fitted scale has at least two subseries.
@@ -132,12 +134,12 @@ class RSEstimator(BaseEstimator):
     - ``max_scale`` (int, optional) – maximum R/S subseries length.
     - ``scale_ratio`` (float, default 1.5) – geometric scale spacing.
     - ``use_anis_lloyd_correction`` (bool, default ``False``) – if ``True``,
-      divide each scale's average R/S value by the Anis-Lloyd white-noise
-      expectation before fitting the slope, then add the 0.5 white-noise
-      baseline back to the fitted slope.
+      divide each scale's average R/S value by the ``H = 0.5`` Anis-Lloyd white-noise
+      expectation before fitting the slope, then add ``0.5`` back (calibrates the
+      ``H = 0.5`` null; introduces downward bias for ``H >= 0.70``, Weron 2002).
     """
 
-    VERSION = "0.4.0"
+    VERSION = "0.5.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -147,120 +149,43 @@ class RSEstimator(BaseEstimator):
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
-        t0 = time.perf_counter()
         params = dict(self._spec.parameter_schema)
-        n_boot = int(params.get("n_bootstrap", 200))
-        block_len = int(params.get("bootstrap_block_len", 0)) or max(4, record.values.size // 10)
-        levels_raw = params.get("ci_levels")
-        ci_levels = tuple(float(x) for x in levels_raw) if levels_raw is not None else (0.95,)
-        seed = 0
-        if record.provenance is not None and record.provenance.seed is not None:
-            seed = int(record.provenance.seed)
-        rng = np.random.default_rng(seed & (2**32 - 1))
+        use_corr = bool(params.get("use_anis_lloyd_correction", False))
+        min_scale = int(params.get("min_scale", 8))
+        max_scale = int(params["max_scale"]) if params.get("max_scale") is not None else None
+        scale_ratio = float(params.get("scale_ratio", 1.5))
 
-        try:
-            use_corr = bool(params.get("use_anis_lloyd_correction", False))
-            min_scale = int(params.get("min_scale", 8))
-            max_scale = int(params["max_scale"]) if params.get("max_scale") is not None else None
-            scale_ratio = float(params.get("scale_ratio", 1.5))
-            h = _rs_hurst_proxy(
-                record.values,
+        def stat(z: np.ndarray) -> float | None:
+            return _rs_hurst_proxy(
+                z,
                 use_correction=use_corr,
                 min_scale=min_scale,
                 max_scale=max_scale,
                 scale_ratio=scale_ratio,
             )
-            dt = time.perf_counter() - t0
-            if h is None or not np.isfinite(h):
-                return EstimateResult(
-                    record_id=record.record_id,
-                    estimator_name=self._spec.name,
-                    point=None,
-                    runtime_seconds=dt,
-                    valid=False,
-                    failure_reason="insufficient_signal_for_rs",
-                    estimator_version=self.VERSION,
-                )
 
-            def _rs_stat(z: np.ndarray) -> float | None:
-                return _rs_hurst_proxy(
-                    z,
-                    use_correction=use_corr,
-                    min_scale=min_scale,
-                    max_scale=max_scale,
-                    scale_ratio=scale_ratio,
-                )
-
-            bootstrap_diagnostics: dict[str, object] = {}
-            samples = bootstrap_statistic_distribution(
-                record.values,
-                rng,
-                _rs_stat,
-                n_boot=n_boot,
-                block_len=block_len,
-                diagnostics=bootstrap_diagnostics,
-            )
-            cis = symmetric_percentile_cis(samples, ci_levels) if samples.size >= 5 else ()
-            bstd = float(np.std(samples)) if samples.size >= 2 else None
-            ci_low = ci_high = None
-            for a, lo, hi in cis:
-                if abs(a - 0.95) < 1e-9:
-                    ci_low, ci_high = lo, hi
-                    break
-
-            diag: dict[str, object] = {
-                "ci_method": "circular_block_bootstrap",
-                "n_bootstrap": n_boot,
-                "bootstrap_block_len": block_len,
-                "bootstrap_replicates_used": int(samples.size),
-                "bootstrap_point_std": bstd,
-                **bootstrap_diagnostics,
-                "ci_available_levels": tuple(a for a, _, _ in cis),
-                "ci_unavailable_reason": (
-                    "disabled"
-                    if n_boot == 0
-                    else "insufficient_replicates"
-                    if samples.size < 5
-                    else "no_valid_levels"
-                )
-                if not cis
-                else None,
+        result = fit_with_block_bootstrap(
+            record,
+            self._spec,
+            statistic=stat,
+            estimator_version=self.VERSION,
+            failure_reason="insufficient_signal_for_rs",
+            seed_offset=0,
+            unbounded_hurst=True,
+        )
+        if not result.valid:
+            return result
+        return replace(
+            result,
+            diagnostics={
+                **result.diagnostics,
                 "min_scale": min_scale,
                 "max_scale": max_scale,
                 "scale_ratio": scale_ratio,
                 "use_anis_lloyd_correction": use_corr,
                 "point_clipped": False,
-                "outside_nominal_hurst_range": not 0.0 < h < 1.0,
-                "bootstrap_points_outside_nominal_hurst_range": int(
-                    np.count_nonzero((samples <= 0.0) | (samples >= 1.0))
-                ),
-                "input_interpretation": "stationary_increment_scaling_proxy",
-            }
-            return EstimateResult(
-                record_id=record.record_id,
-                estimator_name=self._spec.name,
-                point=h,
-                ci_low=ci_low,
-                ci_high=ci_high,
-                runtime_seconds=dt,
-                valid=True,
-                estimator_version=self.VERSION,
-                diagnostics=diag,
-                warnings=(("bootstrap_draws_discarded",) if samples.size < n_boot else ())
-                + (("estimate_outside_nominal_hurst_range",) if not 0.0 < h < 1.0 else ()),
-                bootstrap_cis=cis,
-            )
-        except Exception as exc:  # noqa: BLE001
-            dt = time.perf_counter() - t0
-            return EstimateResult(
-                record_id=record.record_id,
-                estimator_name=self._spec.name,
-                point=None,
-                runtime_seconds=dt,
-                valid=False,
-                failure_reason=f"exception:{type(exc).__name__}:{exc}",
-                estimator_version=self.VERSION,
-            )
+            },
+        )
 
 
 def _dfa_hurst(
@@ -374,8 +299,16 @@ def _dma_hurst(
     *,
     min_scale: int = 8,
     max_scale: int | None = None,
+    alignment: str = "backward",
 ) -> float | None:
-    """Detrended moving average (DMA) scaling exponent as Hurst proxy."""
+    """Detrended moving average (DMA) scaling exponent as Hurst proxy.
+
+    ``alignment="backward"`` (default, Alessio et al. 2002) uses the causal
+    trailing window ``[t - w + 1, t]``. ``alignment="centered"`` (Gu & Zhou 2010)
+    uses a symmetric odd window ``w_eff`` around ``t`` for zero phase lag.
+    """
+    if alignment not in {"backward", "centered"}:
+        raise ValueError(f"DMA alignment must be 'backward' or 'centered', got {alignment!r}")
     x = np.asarray(x, dtype=float)
     if x.ndim != 1 or not np.isfinite(x).all():
         return None
@@ -396,17 +329,24 @@ def _dma_hurst(
         s = int(max(s + 1, int(round(s * 1.25))))
     log_s: list[float] = []
     log_f: list[float] = []
+    seen_windows: set[int] = set()
     for w in scales:
-        if w < 2 or w > n:
+        w_eff = w if (alignment == "backward" or w % 2 == 1) else (w + 1)
+        if w_eff < 2 or w_eff > n or w_eff in seen_windows:
             continue
-        ma = np.convolve(y, np.ones(w, dtype=float) / float(w), mode="valid")
-        z = y[w - 1 :] - ma
+        seen_windows.add(w_eff)
+        ma = np.convolve(y, np.ones(w_eff, dtype=float) / float(w_eff), mode="valid")
+        if alignment == "backward":
+            z = y[w_eff - 1 :] - ma
+        else:
+            half = (w_eff - 1) // 2
+            z = y[half : half + ma.size] - ma
         if z.size < 4:
             continue
         f = float(np.sqrt(np.mean(z * z)))
         if f <= 0.0:
             continue
-        log_s.append(np.log(float(w)))
+        log_s.append(np.log(float(w_eff)))
         log_f.append(np.log(f))
     if len(log_s) < 3:
         return None
@@ -426,7 +366,7 @@ def _dma_hurst(
 class DMAEstimator(BaseEstimator):
     """Detrended moving-average fluctuation scaling (Hurst proxy)."""
 
-    VERSION = "0.2.0"
+    VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -437,15 +377,17 @@ class DMAEstimator(BaseEstimator):
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
         params = dict(self._spec.parameter_schema)
+        alignment = str(params.get("alignment", "backward")).lower()
 
         def stat(z: np.ndarray) -> float | None:
             return _dma_hurst(
                 z,
                 min_scale=int(params.get("min_scale", 8)),
                 max_scale=int(params["max_scale"]) if params.get("max_scale") is not None else None,
+                alignment=alignment,
             )
 
-        return fit_with_block_bootstrap(
+        result = fit_with_block_bootstrap(
             record,
             self._spec,
             statistic=stat,
@@ -454,6 +396,9 @@ class DMAEstimator(BaseEstimator):
             seed_offset=17,
             unbounded_hurst=True,
         )
+        if not result.valid:
+            return result
+        return replace(result, diagnostics={**result.diagnostics, "alignment": alignment})
 
 
 def _aggregation_scales(
@@ -462,12 +407,16 @@ def _aggregation_scales(
     min_scale: int,
     max_scale: int | None,
     scale_ratio: float = 1.5,
+    default_max_divisor: int = 10,
 ) -> list[int]:
     if n < 64:
         return []
     min_scale = max(2, int(min_scale))
     if max_scale is None:
-        max_scale = max(min_scale + 2, n // 4)
+        if default_max_divisor >= 10:
+            max_scale = max(min_scale * 4, n // default_max_divisor)
+        else:
+            max_scale = max(min_scale + 2, n // default_max_divisor)
     max_scale = min(int(max_scale), n // 2)
     if max_scale <= min_scale:
         return []
@@ -585,7 +534,7 @@ def _variance_residual_hurst(
     log_m: list[float] = []
     log_var: list[float] = []
     for m in _aggregation_scales(
-        n, min_scale=min_scale, max_scale=max_scale, scale_ratio=scale_ratio
+        n, min_scale=min_scale, max_scale=max_scale, scale_ratio=scale_ratio, default_max_divisor=4
     ):
         if m < order + 2:
             continue
@@ -621,7 +570,7 @@ def _variance_residual_hurst(
 class AbsoluteMomentEstimator(BaseEstimator):
     """Absolute first moment of aggregated series as a Hurst proxy."""
 
-    VERSION = "0.2.0"
+    VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
@@ -655,7 +604,7 @@ class AbsoluteMomentEstimator(BaseEstimator):
 class VarianceEstimator(BaseEstimator):
     """Variance of aggregated series as a Hurst proxy."""
 
-    VERSION = "0.2.0"
+    VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec

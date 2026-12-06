@@ -444,7 +444,7 @@ class BenchmarkRunner:
                     "contam",
                     clean.record_id,
                     op_name,
-                    tuple(sorted(op_params.items())),
+                    tuple(canonical_parameter_items(op_params)),
                 )
                 contaminated = op.apply(
                     clean,
@@ -495,7 +495,7 @@ class BenchmarkRunner:
                     "preproc",
                     raw.record_id,
                     op_name,
-                    tuple(sorted(op_params.items())),
+                    tuple(canonical_parameter_items(op_params)),
                 )
                 out.append(
                     op.apply(

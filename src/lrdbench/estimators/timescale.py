@@ -18,8 +18,13 @@ from lrdbench.interfaces import BaseEstimator
 from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
 
 
-def _autocorrelation(x: np.ndarray, max_lag: int) -> np.ndarray:
-    """Biased sample autocorrelation ``rho[0..max_lag]`` via FFT (rho[0] == 1)."""
+def _autocorrelation(x: np.ndarray, max_lag: int, *, unbiased: bool = True) -> np.ndarray:
+    """Sample autocorrelation ``rho[0..max_lag]`` via FFT (``rho[0] == 1``).
+
+    When ``unbiased=True`` (default), scales each lag ``k`` by ``n / (n - k)`` to
+    remove the triangular finite-sample tapering factor ``(n - k) / n`` relative to
+    zero-lag sample variance.
+    """
     n = x.size
     x = x - np.mean(x)
     nfft = 1
@@ -30,22 +35,25 @@ def _autocorrelation(x: np.ndarray, max_lag: int) -> np.ndarray:
     if acf[0] <= 0.0:
         return np.zeros(max_lag + 1)
     normed: np.ndarray = acf / acf[0]
+    if unbiased:
+        lags = np.arange(max_lag + 1, dtype=float)
+        denom = np.maximum(float(n) - lags, 1.0)
+        normed = normed * (float(n) / denom)
     return normed
 
 
 def _acf_exponential_tau(
     x: np.ndarray, *, max_lag: int | None = None, rho_floor: float = 0.1
 ) -> float | None:
-    """Effective timescale ``tau0`` from a log-linear fit of the ACF.
+    """Effective timescale ``tau0`` from a log-linear fit of the unbiased sample ACF.
 
-    Fits ``log rho(k) = a - k / tau0`` (free intercept) over the clean
-    exponential regime of the autocorrelation -- lags ``k >= 1`` while
-    ``rho(k) >= rho_floor`` (default 0.1), or up to an explicit ``max_lag``.
-    Restricting to ``rho >= rho_floor`` excludes the noisy small-``rho`` tail
-    where the sample ACF sits above the true exponential (noise floor) and
-    otherwise flattens the fitted slope, inflating ``tau``. Returns
-    ``tau0 = -1 / slope``, or ``None`` (recorded as an invalid estimate) when the
-    series is too short, the ACF does not decay, or the fit is degenerate.
+    Fits ``log rho(k) = a - k / tau0`` (free intercept) over the contiguous leading
+    exponential decay band ``k = 1..upper`` where ``rho(k) > max(rho_floor, 0)``,
+    capped by ``n // 4`` or an explicit ``max_lag`` (also capped at ``n - 1``).
+    Because the contiguous threshold stop also applies when ``max_lag`` is set, tail
+    noise spikes after the first drop below ``rho_floor`` are never included.
+    Identifiable timescale regime is roughly ``tau0 in [2, n / 20]`` samples; very
+    short (``tau0 < 1``) or very slow (``tau0 >= n / 4``) decays are weakly identified.
     """
     x = np.asarray(x, dtype=float)
     n = x.size
@@ -55,15 +63,13 @@ def _acf_exponential_tau(
         return None
 
     cap = n // 4 if max_lag is None else min(int(max_lag), n - 1)
-    cap = max(cap, 2)
-    acf = _autocorrelation(x, cap)
+    if cap < 3:
+        return None
+    acf = _autocorrelation(x, cap, unbiased=True)
 
-    if max_lag is None:
-        # Fit within the leading exponential band rho(k) >= rho_floor.
-        below = np.where(acf[1:] < rho_floor)[0]
-        upper = int(below[0]) if below.size else cap
-    else:
-        upper = cap
+    cutoff = max(float(rho_floor), 0.0)
+    below = np.where(acf[1:] <= cutoff)[0]
+    upper = int(below[0]) if below.size else cap
     upper = min(upper, cap)
     if upper < 3:
         return None
@@ -95,11 +101,10 @@ class ACFDecayEstimator(BaseEstimator):
 
     Targets the ``timescale_tau`` estimand, reporting the exponential decay
     constant in samples. Correctly specified for AR(1)/OU-type single-timescale
-    dynamics; deliberately misspecified (and thus window-dependent) under true
-    long-range dependence.
+    dynamics (``tau0 in [2, n / 20]``); deliberately misspecified under true LRD.
     """
 
-    VERSION = "0.1.0"
+    VERSION = "0.2.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
         self._spec = spec
