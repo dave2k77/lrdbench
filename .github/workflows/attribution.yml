@@ -1,0 +1,47 @@
+name: attribution
+
+on: [push, pull_request]
+
+jobs:
+  check-attribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check commit attribution in new commits
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            python scripts/check_commit_attribution.py range "${PR_BASE}..${PR_HEAD}"
+            exit 0
+          fi
+
+          if [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            if ! git rev-parse --verify "refs/remotes/origin/${DEFAULT_BRANCH}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags origin "${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+            fi
+            mapfile -t new_commits < <(git rev-list "${PUSH_AFTER}^{commit}" --not "refs/remotes/origin/${DEFAULT_BRANCH}")
+            if [ "${#new_commits[@]}" -eq 0 ]; then
+              echo "No new commits to check."
+              exit 0
+            fi
+            python scripts/check_commit_attribution.py range --commits "${new_commits[@]}"
+            exit 0
+          fi
+
+          if git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            python scripts/check_commit_attribution.py range "${PUSH_BEFORE}..${PUSH_AFTER}^{commit}"
+          else
+            python scripts/check_commit_attribution.py range "${PUSH_AFTER}^{commit}^!"
+          fi

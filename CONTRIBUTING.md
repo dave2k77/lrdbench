@@ -9,6 +9,14 @@ and filenames independent of the agent or vendor used. Commit attribution belong
 contributors: do not add AI tools, models, or vendors as authors, co-authors, or project
 contributors, and preserve existing human attribution.
 
+Contributors can enable the repository's commit-attribution hooks locally with:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Pull requests and pushes are also checked by the automated `attribution` GitHub Actions workflow.
+
 ## Quick start for contributors
 
 1. **Install in editable mode with dev dependencies:**

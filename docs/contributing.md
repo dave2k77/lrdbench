@@ -1,7 +1,10 @@
 # Contributing
 
 Pull requests are welcome. Please keep changes focused and match the existing style in the files
-you touch.
+you touch. Commit attribution belongs strictly to human contributors; do not add AI tools, models,
+or vendors as authors, co-authors, committers, or contributors (new pushes and pull requests are
+verified by the repository's `attribution` CI workflow, and local clones can enable
+`git config core.hooksPath .githooks`).
 
 ## Quick start for contributors
 
