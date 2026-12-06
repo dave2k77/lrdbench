@@ -177,10 +177,11 @@ produced them.
 
 ## Release Stability
 
-Package version `2.0.0` includes the September benchmark repairs and marks the changed
-numerical behavior; see [migration notes](migration.md). The output-contract
-version is independent of the package version and is included directly from its tracked source
-in the [output specification](output_contract.md).
+Package version `2.1.0` builds on the `2.0.0` September benchmark repairs with canonical
+seed policy 3, exact generator simulation defaults, mathematical and ML remediations, portable
+JSON estimate caching, and output contract `1.2.0`; see [migration notes](migration.md). The
+output-contract version is independent of the package version and is included directly from its
+tracked source in the [output specification](output_contract.md).
 
 Manifest fields, metric names, output columns, and report artefacts documented here and in the
 output contract are stable public surfaces. Breaking changes require an explicit compatibility

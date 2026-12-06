@@ -162,6 +162,7 @@ include = [
   "/SPECIFICATION.md",
   "/lrdbench_repo_schema.txt",
   "/mkdocs.yml",
+  "/mkdocs.pages.yml",
   "/.readthedocs.yaml"
 ]
 exclude = [

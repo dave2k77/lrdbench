@@ -8,7 +8,7 @@
         <a class="md-button md-button--primary" href="tutorials/quickstart/">Run a first benchmark</a>
         <a class="md-button" href="benchmark_protocol/">Explore the protocol</a>
       </div>
-      <p class="lrd-hero-meta">Version 2.0.0 · <a href="https://github.com/dave2k77/lrdbench">View source on GitHub</a></p>
+      <p class="lrd-hero-meta">Version 2.1.0 · <a href="https://github.com/dave2k77/lrdbench">View source on GitHub</a></p>
     </div>
     <div class="lrd-hero-visual" aria-label="Benchmark workflow: source series, estimator, and mode-specific evaluation">
       <div class="lrd-visual-head"><span class="lrd-status-dot"></span> A benchmark run, made inspectable</div>
@@ -89,5 +89,5 @@ lrdbench validate-output reports/&lt;run_id&gt;</code></pre>
   <aside class="lrd-scope">
     <strong>Research scope.</strong> lrdbench is a framework for comparing estimators, not a clinical or diagnostic tool. For empirical signals, report assumptions and stability rather than treating an estimate as proof of true long-range dependence. <a href="research_usage/">Read the research usage policy →</a>
   </aside>
-  <p class="lrd-footer-note">Using lrdbench in research? <a href="citation/">Cite the software</a> and review the <a href="migration/">version 2.0 migration notes</a> before comparing older results.</p>
+  <p class="lrd-footer-note">Using lrdbench in research? <a href="citation/">Cite the software</a> and review the <a href="migration/">migration notes</a> before comparing older results.</p>
 </div>

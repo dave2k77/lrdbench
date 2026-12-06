@@ -31,11 +31,11 @@ The manifest snapshot is written whenever `BenchmarkManifest.raw_yaml` is availa
 includes both YAML loading and `manifest_from_mapping()`; a directly constructed dataclass
 with `raw_yaml=None` does not produce that snapshot.
 
-Unreleased seed policy 3 adds the runtime `seed_derivation_version` to
+Seed policy 3 (released in `2.1.0`) adds the runtime `seed_derivation_version` to
 `manifest/environment.json` and ML training summaries as additive JSON metadata.
 Older reports without those fields remain structurally valid at their recorded
 contract version (`1.0.0` or `1.1.0`), but do not identify the newer policy. See
-[seed reproducibility](reproducibility.md#seed-policy-3-unreleased) before comparing streams.
+[seed reproducibility](reproducibility.md#seed-policy-3) before comparing streams.
 
 ## Persistence boundaries
 

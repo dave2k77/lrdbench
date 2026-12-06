@@ -164,15 +164,17 @@ All target `lrd_class` and emit a `[0, 1]` score.
 
 ## Generator & contamination options
 
+- `fGn` / `fBm` `method`: `"davies_harte"` (default $O(n \log n)$ exact stationary Gaussian / summed-fGn sampling) or `"cholesky"` ($O(n^3)$ exact Toeplitz Cholesky).
 - `ARFIMA` `method`: `"davies_harte"` (default $O(n \log n)$ exact stationary Gaussian sampling), `"cholesky"` ($O(n^3)$ exact), or `"truncated_ma"` (legacy finite-MA approximation). Supports only `p = 0, q = 0`.
-- `fOU` `method`: `"euler"`/`"discrete"` (default discrete AR(1)-filtered fGn without post-burnin sample demeaning) or `"exact_continuous"` (Cheridito, Kawaguchi & Maejima 2003 exact stationary Gaussian covariance). Large-scale covariance decays algebraically ($\sim k^{2H-2}$ for $H \neq 0.5$), causing a scale-dependent crossover around $\tau = 1/(\theta \, dt)$.
+- `fOU` `method`: `"exact_continuous"` (default, Cheridito, Kawaguchi & Maejima 2003 exact stationary Gaussian covariance) or `"euler"`/`"discrete"` (discrete AR(1)-filtered fGn without post-burnin sample demeaning). Large-scale covariance decays algebraically ($\sim k^{2H-2}$ for $H \neq 0.5$), causing a scale-dependent crossover around $\tau = 1/(\theta \, dt)$.
 - `heavy_tail_noise` `normalization` & `center`: `"realized_std"` (default, preserving realized noise-to-signal scale) or `"theoretical_std"` (requiring `df > 2`, normalizing by $\sqrt{\mathrm{df}/(\mathrm{df}-2)}$); optional `center: true` subtracts the sample noise mean before scaling.
 
 ## Execution block
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `max_workers` | int | 1 | Thread-pool size for parallel estimator fits. |
-| `estimate_cache_dir` | str | `None` | Directory for on-disk estimate caches. |
+| `max_workers` | int | 1 | Worker-pool size for parallel estimator fits. |
+| `executor` | str | `"thread"` | Parallel execution backend (`"thread"` or spawn `"process"`). |
+| `estimate_cache_dir` | str | `None` | Directory for portable JSON (`v4`) on-disk estimate caches. |
 | `cache_read` | bool | `True` | Allow reading from the estimate cache. |
 | `cache_write` | bool | `True` | Allow writing to the estimate cache. |

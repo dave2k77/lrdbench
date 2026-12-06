@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+## 2.1.0 — 2026-12-06
+
+This minor release combines canonical seed policy 3, exact generator simulation defaults,
+mathematical/ML/evaluator remediations, portable JSON estimate caching (cache version `4`),
+output contract `1.2.0`, execution/CLI enhancements, and internal refactoring of evaluation and
+reporting modules. See [migration notes](https://lrdbench.readthedocs.io/en/latest/migration/)
+before comparing runs against `2.0.0` or earlier releases.
+
+### Execution, caching, CLI & refactoring
+- Replace pickled estimate caches with portable RFC-8259 JSON serialisations (`estimate_<key>.json`,
+  `ESTIMATE_CACHE_VERSION = "4"`) written atomically and keyed with metadata/model signatures.
+- Add `EstimateResult.point_runtime_seconds`, `fit_batch` batching support, CUDA device support
+  for PyTorch baselines, and optional spawn `process` pool execution via `execution.executor`.
+- Add `lrdbench run` CLI flags `--estimators`, `--shard`, `--cache-dir`, `--fit-only`,
+  `--evaluate-from-cache`, `--executor`, and `--max-workers`.
+- Default `fGn` and `fBm` generators to exact $O(n \log n)$ `davies_harte` sampling and `fOU` to
+  `exact_continuous` (`0.3.0`), and optimize spectral, temporal, and bootstrap kernels while keeping
+  shared `_numerics` and `_record_grid` helpers.
+- Refactor `lrdbench.evaluator` and `lrdbench.reporter` into internal `_evaluator` and
+  `_reporter` packages with backwards-compatible re-exports and complete module/API docstrings.
+- Fix HTML uncertainty table formatting when an aggregate metric value is `None` (`NA` rendering).
+
+### Output contract `1.2.0`
+- Advance `configs/contracts/public_output_contract.json` from `1.1.0` to `1.2.0`: add
+  `stratum_json` on `tables/uncertainty_calibration.csv`, `time_axis_path` on `raw/records.csv`
+  (persisting non-null time axes under `raw/time_axes/<record_id>.npy`), and trained ML model /
+  summary entries in `artefacts/artefact_index.csv` with SHA-256 digests.
+- Enforce stricter observational, evaluator, and ML input guards and update active suite defaults.
+
+### Mathematical, estimator, generator & ML remediations
+- Default `ARFIMA(0,d,0)` and `NonstationaryLRD` to exact $O(n \log n)$ Davies–Harte sampling,
+  add exact stationary AR(1) initialization and exact continuous `fOU` autocovariance, validate
+  generator parameters, and canonicalize contamination/preprocessing seed keys.
+- Center rolling Z-score windows in preprocessing, restore pre-standardized `z` in
+  `OracleGainPreprocessing`, change observational `missing_policy` default from `drop` to `error`,
+  and warn on irregular or non-monotonic timestamps.
+- Implement interior Abry–Veitch Mallat pyramid + WLS and length guards, fix `ICModelSelect`
+  $2\pi$ periodogram normalization and low-frequency cutoffs, separate `RS`/`DFA` bootstrap seeds,
+  add basic/asymptotic CI methods, fix geometric increment centering, and align `Variance`,
+  `AbsoluteMoment`, and `ACFDecay` defaults.
+- Remove raw length/location leakage from tabular `feature_vector`, replace sequence cropping /
+  upsampling with bin-averaged resampling and short-series rejection, honor explicit LSTM
+  `dropout=0.0`, and key trained ML artifacts per estimator variant.
+- Pool `balanced_global` RMSE quadratically, fix paired bootstrap across strata, segregate
+  disagreement metrics by `target_estimand`, fix `spectral_exponent_beta` false-positive bounds,
+  add perturbation-based preprocessing sensitivity, and emit contract headers on empty stress tables.
+
 ### Canonical seed policy 3
 - Share versioned, type-tagged canonical seed derivation across synthetic, stress,
   preprocessing, ML-training-data and observational paths. Include the global seed
@@ -13,7 +60,12 @@
   bootstrap and cache identity do not fall back to an unrelated default seed.
   This deliberately changes generated/resampling streams; keep old outputs and
   reproduce them with their original producer, not by relabelling old checkpoints.
-- Required files and CSV columns are unchanged; the output contract remains `1.1.0`.
+
+### Documentation, repository & development tooling
+- Adopt agent-neutral contributor guidance, publish documentation on GitHub Pages, document the
+  Linux `.venv-linux` development environment and dependency lock, remove Windows-only packaging
+  and build helpers, and organize the `benchmark_experiment/neural_nonstationarity/` hub and local
+  classical development v2 candidate.
 
 ## 2.0.0 — 2026-09-09
 

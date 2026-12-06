@@ -251,8 +251,7 @@ data-adaptive length, compute it externally and set `bootstrap_block_len` explic
 
 Optional YAML block `execution`:
 
-- `max_workers` (integer ≥ 1, default 1): when greater than 1, estimator `fit` calls run in parallel with a thread pool (order of results matches the serial `(record × estimator)` grid).
-- `estimate_cache_dir` (string, optional): directory for pickle caches of `EstimateResult` keyed by record id and seed, estimator name and target, specification/implementation versions, parameter schema, series-value hash and the shared fitting cache revision. Resolve relative paths against the same working base as observational CSV paths (manifest directory when using `lrdbench run <file.yaml>`, else current working directory / `base_dir` for programmatic runs).
+- `max_workers` (integer ≥ 1, default 1): when greater than 1, estimator `fit` calls run in parallel with threads or processes (order of results matches the serial `(record × estimator)` grid).
+- `executor` (string, `"thread"` default or `"process"`): choose between thread-pool and spawn process-pool parallel execution when `max_workers > 1`.
+- `estimate_cache_dir` (string, optional): directory for portable RFC-8259 JSON caches (`estimate_<key>.json`, cache version `4`, no pickle) of `EstimateResult` keyed by record id and seed, estimator name and target, specification/implementation versions, parameter schema, record metadata/model signatures, series-value hash and cache revision. Resolve relative paths against the same working base as observational CSV paths (manifest directory when using `lrdbench run <file.yaml>`, else current working directory / `base_dir` for programmatic runs).
 - `cache_read` / `cache_write` (booleans, default true): control cache lookup and population.
-
-Only use estimate caches from trusted locations (pickle execution model).

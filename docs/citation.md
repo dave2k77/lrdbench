@@ -10,7 +10,7 @@ manual reference lists, include:
 
 - software name: `lrdbench`;
 - author: Davian Chin;
-- version: `2.0.0`;
+- version: `2.1.0`;
 - DOI (concept, resolves to latest): `10.5281/zenodo.20937726`;
 - repository: `https://github.com/dave2k77/lrdbench`;
 - license: MIT.

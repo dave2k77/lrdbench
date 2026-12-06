@@ -26,7 +26,7 @@ paths under `configs/suites/` work as well.
 The manifest `seeds.global_seed` controls synthetic record generation and benchmark-level
 uncertainty defaults. Synthetic, stress, correction, training-data and observational records
 now derive their provenance seeds using the shared policy below. The former ML-training and
-observational helpers ignored the global seed; that limitation is fixed in the unreleased policy 3.
+observational helpers ignored the global seed; that limitation is fixed in policy 3 (released in `2.1.0`).
 Changing an observational seed does not change the loaded observations, but can change downstream
 bootstrap/resampling streams. Model-initialization parameters are a separate configuration.
 Contamination and preprocessing records retain the assigned operator seed for downstream
@@ -35,7 +35,7 @@ resampling and cache identity; a caller-supplied `None` remains explicitly unsee
 When a manifest includes an `uncertainty.seed`, benchmark-level bootstrap intervals use that value.
 Otherwise they default to `seeds.global_seed`.
 
-### Seed policy 3 (unreleased)
+### Seed policy 3
 
 `lrdbench.seeding.derive_seed` hashes the compact UTF-8 JSON frame
 `["lrdbench-seed", 3, token((global_seed, *parts))]` with SHA-256, interprets the first four
@@ -71,10 +71,12 @@ runtime metadata, not a way to select or emulate a legacy implementation through
 
 ## Caches
 
-The optional `execution.estimate_cache_dir` stores pickled `EstimateResult` objects keyed by record,
-estimator, parameters, signal hash, record seed and shared-fitting version. Use caches only
-from trusted locations. The September repairs changed seed derivation and estimator behavior;
-preserve old outputs and regenerate affected comparisons under an explicitly recorded revision.
+The optional `execution.estimate_cache_dir` stores portable RFC-8259 JSON serializations
+(`estimate_<key>.json`, cache version `4`, no pickle execution model) of `EstimateResult` keyed by
+record id, estimator name and target, specification/implementation versions, parameter schema,
+record metadata and model signatures, signal hash, record seed, and cache revision. Synthetic and
+estimation behavior changed across the `2.0.0` and `2.1.0` releases; preserve old outputs and
+regenerate affected comparisons under an explicitly recorded revision.
 
 For strict reproduction checks, either disable cache reads or use an empty cache directory:
 

@@ -3,8 +3,16 @@
 This page records public-surface changes that matter when reproducing or comparing benchmark
 outputs across public releases.
 
-## Unreleased — seed policy 3
+## 2.1.0
 
+Release `2.1.0` combines canonical seed policy 3, exact generator simulation defaults,
+mathematical and ML remediations, portable JSON estimate caching (cache version `4`),
+execution/CLI enhancements, and public output contract `1.2.0`.
+
+Upgrade with `python -m pip install --upgrade "lrdbench==2.1.0"`, use a fresh output
+directory and cache, and preserve `2.0.0` or earlier outputs with their original producers.
+
+### Canonical seed policy 3
 The public runner, ML training-record materializer and observational loader now use
 the same canonical seed policy. Nested mapping-key order is ignored; the global seed,
 scalar types, sequence types/order and caller namespace participate in the hash.
@@ -18,7 +26,7 @@ for the same inputs/operator seed, but downstream bootstrap streams and cache ke
 All derived streams may change, even when the manifest's numeric global seed is unchanged.
 Use a new run/checkpoint and keep old producer code, manifests, results and environments.
 Do not refresh the hashes in a pre-repair checkpoint to make it appear compatible.
-The exact encoding and pinned reference vector are in [reproducibility](reproducibility.md#seed-policy-3-unreleased).
+The exact encoding and pinned reference vector are in [reproducibility](reproducibility.md#seed-policy-3).
 
 Flat-parameter record IDs keep their existing format and values. Nested parameter mappings
 are now recursively ordered before ID hashing; their IDs may change. This prevents nested
@@ -28,10 +36,33 @@ matter. This is not a promise of identical report row order or cross-platform fl
 
 Report environments and training summaries add `seed_derivation_version: 3` as runtime
 metadata, not a manifest selector. Its absence means the policy was not recorded; use the
-original producer rather than assuming a version. The public output contract advances
-to `1.2.0` to add `stratum_json` on `tables/uncertainty_calibration.csv`, `time_axis_path`
-on `raw/records.csv`, and ML model indexing in `artefacts/artefact_index.csv`. This is an
-unreleased source change, not a published package release or a new scientific result.
+original producer rather than assuming a version.
+
+### Generator, estimator, ML & execution changes
+- `fGn`, `fBm`, `ARFIMA`, and `NonstationaryLRD` default to exact $O(n \log n)$ `davies_harte`
+  simulation (explicit `cholesky` / `truncated_ma` options remain where supported); `fOU` defaults
+  to `exact_continuous` (`0.3.0`); `NonstationaryLRD` uses exact stationary `AR(1)` initialization.
+- Observational CSV loading now defaults to `missing_policy: error` instead of `drop` and emits
+  warnings for irregular or non-monotonic timestamps.
+- Rolling Z-score preprocessing centers windows, `OracleGainPreprocessing` restores
+  pre-standardized `z`, `AbryVeitch` uses the interior Mallat pyramid with WLS and length guards,
+  `ICModelSelect` applies $2\pi$ periodogram normalization and low-frequency cutoffs, `RS`/`DFA`
+  use distinct bootstrap seeds, geometric increment fitting applies centering, and `Variance`,
+  `AbsoluteMoment`, and `ACFDecay` defaults are aligned.
+- Tabular `feature_vector` removes raw length/location leakage, NN sequence resampling uses
+  bin averaging with short-series rejection, LSTM honors explicit `dropout=0.0`, and trained model
+  artefacts are keyed per variant.
+- `balanced_global` RMSE pools quadratically across strata, paired bootstrap preserves stratum
+  structure, disagreement metrics segregate by `target_estimand`, `spectral_exponent_beta` fixes
+  false-positive bounds, and preprocessing sensitivity supports perturbations (`perturbations`).
+- Estimate caching now uses portable RFC-8259 JSON files (`ESTIMATE_CACHE_VERSION = "4"`,
+  no pickle execution model) keyed with metadata and model signatures. Execution supports
+  `execution.executor` (`"thread"` or spawn `"process"`), `fit_batch`, `EstimateResult.point_runtime_seconds`,
+  CUDA PyTorch execution, and `lrdbench run` flags (`--estimators`, `--shard`, `--cache-dir`,
+  `--fit-only`, `--evaluate-from-cache`, `--executor`, `--max-workers`).
+- The public output contract advances to `1.2.0` to add `stratum_json` on
+  `tables/uncertainty_calibration.csv`, `time_axis_path` on `raw/records.csv`, and ML model
+  indexing in `artefacts/artefact_index.csv`.
 
 ## 2.0.0
 

@@ -61,9 +61,10 @@ Common causes:
   estimators are especially sensitive to short records.
 - **Constant or zero-variance series:** RS and spectral estimators return
   invalid when the standard deviation is near zero.
-- **Non-finite input:** CSV loading uses `missing_policy: drop` by default and
-  rejects records with no finite samples left. `missing_policy: error` rejects any missing
-  or non-finite value. Inline arrays follow a separate loading path.
+- **Non-finite input:** CSV loading uses `missing_policy: error` by default and
+  rejects any missing or non-finite value. Setting `missing_policy: drop` drops missing
+  rows (warning when interior samples are collapsed) and rejects records with no finite
+  samples left. Inline arrays follow a separate loading path.
 
 ### Why do bootstrap confidence intervals look very wide?
 

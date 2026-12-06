@@ -58,12 +58,12 @@ records, but does not train models, fit estimators or write reports.
 | `manifest` | Load and parse YAML manifests into `BenchmarkManifest` dataclasses. |
 | `validation` | Validate manifest structure, metric admissibility and truth compatibility. |
 | `runner` | `BenchmarkRunner` — orchestrates the full loop and collects `plugin_provenance`. |
-| `execution` | `collect_fit_jobs` + `run_fit_jobs` — manages the `(record × estimator)` grid, optional thread pools, and on-disk estimate caches. |
-| `evaluator` | `GroundTruthEvaluator` handles both synthetic modes; `ObservationalEvaluator` handles truth-free records. |
+| `execution` | `collect_fit_jobs` + `run_fit_jobs` — manages the `(record × estimator)` grid, optional thread/process pools, and portable JSON estimate caches. |
+| `evaluator` | `GroundTruthEvaluator` handles both synthetic modes; `ObservationalEvaluator` handles truth-free records (backed by internal `_evaluator/` modules). |
 | `paired_metrics` | Clean/contaminated and raw/corrected comparisons with record pairing. |
 | `preprocessing`, `ml_training` | Correction operators and optional run-local model preparation. |
 | `leaderboard` | `WeightedRankLeaderboardBuilder` — composes metric columns into ranked rows. |
-| `reporter` | `SimpleHtmlCsvReporter` — renders HTML, CSV, LaTeX, and matplotlib figures. |
+| `reporter` | `SimpleHtmlCsvReporter` — renders HTML, CSV, LaTeX, and matplotlib figures (backed by internal `_reporter/` modules). |
 | `result_store` | `CsvResultStore` — persists signal arrays as `.npy`, selected fields as CSV, and run metadata as JSON/YAML. |
 | `output_contract` | Required file/header checks and the public export schema. |
 | `registries` | Estimator, generator, contamination and preprocessing look-up tables. |
