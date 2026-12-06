@@ -1,20 +1,3 @@
-from __future__ import annotations
-
-import hashlib
-import importlib
-import importlib.util
-import os
-import sys
-from collections.abc import Sequence
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
-
-from lrdbench.interfaces import BaseEstimator
-from lrdbench.registries import EstimatorRegistry
-
-if TYPE_CHECKING:
-    from lrdbench.schema import EstimatorSpec
-
 """Load external estimator plugins from Python packages.
 
 Plugin loading is safe by default: import failures produce structured warnings rather than
@@ -43,6 +26,22 @@ Example (import):
 Example (file path):
     export LRD_BENCH_ESTIMATOR_PLUGIN_PATH="/home/user/custom_estimators.py"
 """
+from __future__ import annotations
+
+import hashlib
+import importlib
+import importlib.util
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+from lrdbench.interfaces import BaseEstimator
+from lrdbench.registries import EstimatorRegistry
+
+if TYPE_CHECKING:
+    from lrdbench.schema import EstimatorSpec
 
 
 class _EstimatorBuilderFn(Protocol):
@@ -75,6 +74,18 @@ class PluginDiscoveryResult:
         failure_reason: str | None = None,
         source_hash: str | None = None,
     ) -> None:
+        """Initialise an immutable plugin discovery result record.
+
+        Args:
+            plugin_name: Registered or attempted plugin estimator name.
+            module_name_or_path: Dotted import path or resolved file path.
+            entry_point_name: Entry-point key or load hook identifier.
+            builder: Resolved factory callable, or ``None`` on failure.
+            status: Discovery status string (e.g. ``'ok'``, ``'load_failed'``).
+            version: Extracted module version string, if present.
+            failure_reason: Error summary when ``status != 'ok'``.
+            source_hash: SHA-256 hex digest of source file when file-loaded.
+        """
         self.plugin_name = plugin_name
         self.module_name_or_path = module_name_or_path
         self.entry_point_name = entry_point_name
@@ -109,7 +120,10 @@ def _load_module_by_import(module_name: str) -> Any:
 
 def _load_module_by_path(file_path: Path) -> Any:
     """Execute a .py file as a module using importlib.util so that absolute imports work."""
-    spec = importlib.util.spec_from_file_location("_lrdbench_plugin_" + file_path.stem, file_path)
+    resolved = file_path.resolve()
+    path_hash = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:12]
+    mod_name = f"_lrdbench_plugin_{resolved.stem}_{path_hash}"
+    spec = importlib.util.spec_from_file_location(mod_name, resolved)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load spec for {file_path}")
     mod = importlib.util.module_from_spec(spec)
@@ -220,8 +234,13 @@ def _register_plugins_into_registry(
 
 
 def discover_plugins_from_env() -> tuple[PluginDiscoveryResult, ...]:
-    """Read ``LRD_BENCH_ESTIMATOR_PLUGIN`` and ``LRD_BENCH_ESTIMATOR_PLUGIN_PATH``
-    and return all discovered (success or failure) results.
+    """Read plugin environment variables and return all discovery results.
+
+    Reads ``LRD_BENCH_ESTIMATOR_PLUGIN`` and ``LRD_BENCH_ESTIMATOR_PLUGIN_PATH``
+    and records both successful loads and structured failures.
+
+    Returns:
+        Tuple of :class:`PluginDiscoveryResult` entries in discovery order.
     """
     results: list[PluginDiscoveryResult] = []
 
@@ -361,8 +380,15 @@ def build_estimator_registry_with_plugins(
 ) -> tuple[EstimatorRegistry, tuple[PluginDiscoveryResult, ...]]:
     """Build an estimator registry, optionally including third-party plugins.
 
-    Returns the combined registry alongside the final plugin discovery results.
     Built-in estimators take precedence when names collide.
+
+    Args:
+        base_registry: Optional starting :class:`EstimatorRegistry` (defaults to built-ins).
+        plugin_results: Pre-discovered plugin entries; discovered from environment if ``None``.
+
+    Returns:
+        Tuple ``(registry, final_results)`` with the populated registry and
+        collision-resolved discovery records.
     """
     from lrdbench.defaults import build_default_estimator_registry
 

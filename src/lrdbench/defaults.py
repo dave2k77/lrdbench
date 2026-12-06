@@ -1,3 +1,5 @@
+"""Default registry constructors registering all built-in generators, operators, and estimators."""
+
 from __future__ import annotations
 
 from lrdbench.contaminations import (
@@ -51,7 +53,6 @@ from lrdbench.generators.fou import FOUGenerator
 from lrdbench.generators.mrw import MRWGenerator
 from lrdbench.generators.multitimescale import MultiTimescaleGenerator
 from lrdbench.generators.nonstationary_lrd import NonstationaryLRDGenerator
-from lrdbench.interfaces import BaseEstimator
 from lrdbench.preprocessing import (
     OracleDriftPreprocessing,
     OracleGainPreprocessing,
@@ -65,10 +66,14 @@ from lrdbench.registries import (
     GeneratorRegistry,
     PreprocessingRegistry,
 )
-from lrdbench.schema import EstimatorSpec
 
 
 def build_default_generator_registry() -> GeneratorRegistry:
+    """Create a :class:`GeneratorRegistry` populated with all built-in signal families.
+
+    Returns:
+        Configured :class:`GeneratorRegistry`.
+    """
     reg = GeneratorRegistry()
     reg.register("fGn", FGNGenerator())
     reg.register("fBm", FBMGenerator())
@@ -81,6 +86,11 @@ def build_default_generator_registry() -> GeneratorRegistry:
 
 
 def build_default_contamination_registry() -> ContaminationRegistry:
+    """Create a :class:`ContaminationRegistry` populated with all built-in operators.
+
+    Returns:
+        Configured :class:`ContaminationRegistry`.
+    """
     reg = ContaminationRegistry()
     reg.register("polynomial_trend", PolynomialTrendContamination())
     reg.register("outliers", OutliersContamination())
@@ -92,6 +102,11 @@ def build_default_contamination_registry() -> ContaminationRegistry:
 
 
 def build_default_preprocessing_registry() -> PreprocessingRegistry:
+    """Create a :class:`PreprocessingRegistry` with empirical and oracle operators.
+
+    Returns:
+        Configured :class:`PreprocessingRegistry`.
+    """
     reg = PreprocessingRegistry()
     reg.register("rolling_zscore", RollingZScorePreprocessing())
     reg.register("polynomial_detrend", PolynomialDetrendPreprocessing())
@@ -102,114 +117,41 @@ def build_default_preprocessing_registry() -> PreprocessingRegistry:
 
 
 def build_default_estimator_registry() -> EstimatorRegistry:
+    """Create an :class:`EstimatorRegistry` mapping built-in names to top-level classes.
+
+    Direct class references (rather than local closures) ensure pickling works
+    cleanly under spawn-based process pools and expose ``VERSION`` for cache
+    key checks before instantiation.
+
+    Returns:
+        Configured :class:`EstimatorRegistry`.
+    """
     reg = EstimatorRegistry()
-
-    def rs_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return RSEstimator(spec)
-
-    def gph_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return GPHEstimator(spec)
-
-    def dfa_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return DFAEstimator(spec)
-
-    def dma_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return DMAEstimator(spec)
-
-    def absolute_moment_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return AbsoluteMomentEstimator(spec)
-
-    def variance_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return VarianceEstimator(spec)
-
-    def variance_residual_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return VarianceResidualEstimator(spec)
-
-    def higuchi_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return HiguchiEstimator(spec)
-
-    def ghe_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return GHEEstimator(spec)
-
-    def periodogram_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return PeriodogramRegressionEstimator(spec)
-
-    def periodogram_beta_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return PeriodogramBetaEstimator(spec)
-
-    def acf_decay_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return ACFDecayEstimator(spec)
-
-    def threshold_hurst_discriminator_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return ThresholdHurstDiscriminator(spec)
-
-    def lowfreq_spectral_discriminator_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return LowFreqSpectralDiscriminator(spec)
-
-    def scale_crossover_discriminator_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return ScaleCrossoverDiscriminator(spec)
-
-    def ic_model_select_discriminator_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return ICModelSelectDiscriminator(spec)
-
-    def whittle_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return WhittleMLEEstimator(spec)
-
-    def mlw_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return ModifiedLocalWhittleEstimator(spec)
-
-    def w_av_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return WaveletAbryVeitchEstimator(spec)
-
-    def w_bardet_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return WaveletBardetEstimator(spec)
-
-    def w_ols_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return WaveletOLSEstimator(spec)
-
-    def w_jensen_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return WaveletJensenEstimator(spec)
-
-    def w_whittle_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return WaveletWhittleEstimator(spec)
-
-    def ml_rf_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return MLRandomForestEstimator(spec)
-
-    def ml_svr_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return MLSVREstimator(spec)
-
-    def ml_cnn_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return MLCNNEstimator(spec)
-
-    def ml_lstm_builder(spec: EstimatorSpec) -> BaseEstimator:
-        return MLLSTMEstimator(spec)
-
-    reg.register("RS", rs_builder)
-    reg.register("GPH", gph_builder)
-    reg.register("DFA", dfa_builder)
-    reg.register("DMA", dma_builder)
-    reg.register("AbsoluteMoment", absolute_moment_builder)
-    reg.register("Variance", variance_builder)
-    reg.register("VarianceResidual", variance_residual_builder)
-    reg.register("Higuchi", higuchi_builder)
-    reg.register("GHE", ghe_builder)
-    reg.register("Periodogram", periodogram_builder)
-    reg.register("PeriodogramBeta", periodogram_beta_builder)
-    reg.register("ACFDecay", acf_decay_builder)
-    reg.register("ThresholdHurstDiscriminator", threshold_hurst_discriminator_builder)
-    reg.register("LowFreqSpectralDiscriminator", lowfreq_spectral_discriminator_builder)
-    reg.register("ScaleCrossoverDiscriminator", scale_crossover_discriminator_builder)
-    reg.register("ICModelSelectDiscriminator", ic_model_select_discriminator_builder)
-    reg.register("WhittleMLE", whittle_builder)
-    reg.register("ModifiedLocalWhittle", mlw_builder)
-    reg.register("WaveletAbryVeitch", w_av_builder)
-    reg.register("WaveletBardet", w_bardet_builder)
-    reg.register("WaveletOLS", w_ols_builder)
-    reg.register("WaveletJensen", w_jensen_builder)
-    reg.register("WaveletWhittle", w_whittle_builder)
-    reg.register("MLRandomForest", ml_rf_builder)
-    reg.register("MLSVR", ml_svr_builder)
-    reg.register("MLCNN", ml_cnn_builder)
-    reg.register("MLLSTM", ml_lstm_builder)
+    reg.register("RS", RSEstimator)
+    reg.register("GPH", GPHEstimator)
+    reg.register("DFA", DFAEstimator)
+    reg.register("DMA", DMAEstimator)
+    reg.register("AbsoluteMoment", AbsoluteMomentEstimator)
+    reg.register("Variance", VarianceEstimator)
+    reg.register("VarianceResidual", VarianceResidualEstimator)
+    reg.register("Higuchi", HiguchiEstimator)
+    reg.register("GHE", GHEEstimator)
+    reg.register("Periodogram", PeriodogramRegressionEstimator)
+    reg.register("PeriodogramBeta", PeriodogramBetaEstimator)
+    reg.register("ACFDecay", ACFDecayEstimator)
+    reg.register("ThresholdHurstDiscriminator", ThresholdHurstDiscriminator)
+    reg.register("LowFreqSpectralDiscriminator", LowFreqSpectralDiscriminator)
+    reg.register("ScaleCrossoverDiscriminator", ScaleCrossoverDiscriminator)
+    reg.register("ICModelSelectDiscriminator", ICModelSelectDiscriminator)
+    reg.register("WhittleMLE", WhittleMLEEstimator)
+    reg.register("ModifiedLocalWhittle", ModifiedLocalWhittleEstimator)
+    reg.register("WaveletAbryVeitch", WaveletAbryVeitchEstimator)
+    reg.register("WaveletBardet", WaveletBardetEstimator)
+    reg.register("WaveletOLS", WaveletOLSEstimator)
+    reg.register("WaveletJensen", WaveletJensenEstimator)
+    reg.register("WaveletWhittle", WaveletWhittleEstimator)
+    reg.register("MLRandomForest", MLRandomForestEstimator)
+    reg.register("MLSVR", MLSVREstimator)
+    reg.register("MLCNN", MLCNNEstimator)
+    reg.register("MLLSTM", MLLSTMEstimator)
     return reg

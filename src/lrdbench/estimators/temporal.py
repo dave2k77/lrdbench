@@ -1,3 +1,5 @@
+"""Time-domain scaling estimators (R/S, DFA, DMA, Absolute Moment, Variance, Residual Variance)."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -5,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 from scipy.special import gammaln
 
+from lrdbench._numerics import dfa_fluctuation_curve, generate_log_scales, ols_slope
 from lrdbench.estimators._fit_utils import fit_with_block_bootstrap
 from lrdbench.interfaces import BaseEstimator
 from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
@@ -142,13 +145,27 @@ class RSEstimator(BaseEstimator):
     VERSION = "0.5.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the rescaled-range (R/S) estimator.
+
+        Args:
+            spec: Estimator specification declaring name and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst scaling proxy via log-log R/S block scaling.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         use_corr = bool(params.get("use_anis_lloyd_correction", False))
         min_scale = int(params.get("min_scale", 8))
@@ -196,68 +213,18 @@ def _dfa_hurst(
     max_scale: int | None = None,
 ) -> float | None:
     """DFA scaling exponent as Hurst proxy (profile DFA on mean-centred series)."""
-    x = np.asarray(x, dtype=float)
-    if x.ndim != 1 or not np.isfinite(x).all():
+    curve = dfa_fluctuation_curve(
+        x,
+        detrend_order=detrend_order,
+        min_scale=min_scale,
+        max_scale=max_scale,
+        ratio=1.25,
+        min_points=3,
+    )
+    if curve is None:
         return None
-    n = x.size
-    if n < 64:
-        return None
-    x = x - np.mean(x)
-    y = np.cumsum(x)
-    if max_scale is None:
-        max_scale = max(min_scale + 4, n // 4)
-    max_scale = min(max_scale, n // 2)
-    if max_scale <= min_scale:
-        return None
-    scales = []
-    s = min_scale
-    while s <= max_scale:
-        scales.append(int(s))
-        s = int(max(s + 1, int(round(s * 1.25))))
-    log_s: list[float] = []
-    log_f: list[float] = []
-    order = max(0, int(detrend_order))
-    for box in scales:
-        if box < order + 2:
-            continue
-        n_seg = n // box
-        if n_seg < 2:
-            continue
-        rss = 0.0
-        count = 0
-        t = np.arange(box, dtype=float)
-        for seg in range(n_seg):
-            sl = slice(seg * box, (seg + 1) * box)
-            seg_y = y[sl]
-            if order == 0:
-                fit = np.full_like(seg_y, float(np.mean(seg_y)))
-            else:
-                a = np.vander(t, order + 1, increasing=True)
-                coef, _, _, _ = np.linalg.lstsq(a, seg_y, rcond=None)
-                fit = a @ coef
-            resid = seg_y - fit
-            rss += float(np.sum(resid * resid))
-            count += box
-        if count == 0 or rss <= 0.0:
-            continue
-        f = float(np.sqrt(rss / count))
-        if f <= 0.0:
-            continue
-        log_s.append(np.log(float(box)))
-        log_f.append(np.log(f))
-    if len(log_s) < 3:
-        return None
-    xs = np.asarray(log_s, dtype=float)
-    ys = np.asarray(log_f, dtype=float)
-    xm = float(np.mean(xs))
-    ym = float(np.mean(ys))
-    denom = float(np.sum((xs - xm) ** 2))
-    if denom < 1e-20:
-        return None
-    alpha = float(np.sum((xs - xm) * (ys - ym)) / denom)
-    if not np.isfinite(alpha):
-        return None
-    return float(alpha)
+    log_s, log_f = curve
+    return ols_slope(log_s, log_f, min_points=3)
 
 
 class DFAEstimator(BaseEstimator):
@@ -266,13 +233,27 @@ class DFAEstimator(BaseEstimator):
     VERSION = "0.2.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the detrended fluctuation analysis (DFA) estimator.
+
+        Args:
+            spec: Estimator specification declaring name and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate DFA scaling exponent using per-scale QR polynomial detrending.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
 
         def stat(z: np.ndarray) -> float | None:
@@ -322,20 +303,20 @@ def _dma_hurst(
     max_scale = min(max_scale, n // 2)
     if max_scale <= min_scale:
         return None
-    scales: list[int] = []
-    s = min_scale
-    while s <= max_scale:
-        scales.append(int(s))
-        s = int(max(s + 1, int(round(s * 1.25))))
+    scales = generate_log_scales(min_scale, max_scale, ratio=1.25)
     log_s: list[float] = []
     log_f: list[float] = []
     seen_windows: set[int] = set()
+    # Prefix cumulative sums permit O(n) exact boxcar moving averages per window width.
+    cs = np.empty(n + 1, dtype=float)
+    cs[0] = 0.0
+    np.cumsum(y, out=cs[1:])
     for w in scales:
         w_eff = w if (alignment == "backward" or w % 2 == 1) else (w + 1)
         if w_eff < 2 or w_eff > n or w_eff in seen_windows:
             continue
         seen_windows.add(w_eff)
-        ma = np.convolve(y, np.ones(w_eff, dtype=float) / float(w_eff), mode="valid")
+        ma = (cs[w_eff:] - cs[:-w_eff]) / float(w_eff)
         if alignment == "backward":
             z = y[w_eff - 1 :] - ma
         else:
@@ -348,19 +329,7 @@ def _dma_hurst(
             continue
         log_s.append(np.log(float(w_eff)))
         log_f.append(np.log(f))
-    if len(log_s) < 3:
-        return None
-    xs = np.asarray(log_s, dtype=float)
-    ys = np.asarray(log_f, dtype=float)
-    xm = float(np.mean(xs))
-    ym = float(np.mean(ys))
-    denom = float(np.sum((xs - xm) ** 2))
-    if denom < 1e-20:
-        return None
-    alpha = float(np.sum((xs - xm) * (ys - ym)) / denom)
-    if not np.isfinite(alpha):
-        return None
-    return float(alpha)
+    return ols_slope(log_s, log_f, min_points=3)
 
 
 class DMAEstimator(BaseEstimator):
@@ -369,13 +338,27 @@ class DMAEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the detrended moving average (DMA) estimator.
+
+        Args:
+            spec: Estimator specification declaring alignment and scale bounds.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate DMA scaling exponent across logarithmic window widths.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         alignment = str(params.get("alignment", "backward")).lower()
 
@@ -437,19 +420,7 @@ def _block_means(x: np.ndarray, block_size: int) -> np.ndarray:
 
 
 def _ols_slope(xs: list[float], ys: list[float]) -> float | None:
-    if len(xs) < 3 or len(ys) < 3:
-        return None
-    x_arr = np.asarray(xs, dtype=float)
-    y_arr = np.asarray(ys, dtype=float)
-    xm = float(np.mean(x_arr))
-    ym = float(np.mean(y_arr))
-    denom = float(np.sum((x_arr - xm) ** 2))
-    if denom < 1e-20:
-        return None
-    slope = float(np.sum((x_arr - xm) * (y_arr - ym)) / denom)
-    if not np.isfinite(slope):
-        return None
-    return slope
+    return ols_slope(xs, ys, min_points=3)
 
 
 def _absolute_moment_hurst(
@@ -541,22 +512,17 @@ def _variance_residual_hurst(
         n_blocks = n // m
         if n_blocks < 2:
             continue
-        t = np.arange(m, dtype=float)
-        design = np.vander(t, order + 1, increasing=True)
-        block_vars: list[float] = []
-        for idx in range(n_blocks):
-            seg = y[idx * m : (idx + 1) * m]
-            if order == 0:
-                fit = np.full_like(seg, float(np.mean(seg)))
-            else:
-                coef, _, _, _ = np.linalg.lstsq(design, seg, rcond=None)
-                fit = design @ coef
-            resid = seg - fit
-            if resid.size > 1:
-                block_vars.append(float(np.var(resid, ddof=1)))
-        if not block_vars:
-            continue
-        avg_var = float(np.mean(block_vars))
+        segs = y[: n_blocks * m].reshape(n_blocks, m)
+        if order == 0:
+            resid = segs - np.mean(segs, axis=1, keepdims=True)
+        else:
+            # Orthonormalise Vandermonde columns once per block length m via reduced QR
+            # so every block detrends in O(m * n_blocks * order) with one GEMM.
+            t = np.linspace(-1.0, 1.0, m)
+            design = np.vander(t, order + 1, increasing=True)
+            q, _ = np.linalg.qr(design, mode="reduced")
+            resid = segs - (segs @ q) @ q.T
+        avg_var = float(np.mean(np.var(resid, axis=1, ddof=1)))
         if avg_var <= 0.0 or not np.isfinite(avg_var):
             continue
         log_m.append(np.log(float(m)))
@@ -573,13 +539,27 @@ class AbsoluteMomentEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the aggregated absolute-moment estimator.
+
+        Args:
+            spec: Estimator specification declaring name and scale bounds.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst scaling proxy from block-aggregated absolute first moments.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
 
         def stat(z: np.ndarray) -> float | None:
@@ -607,13 +587,27 @@ class VarianceEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the aggregated-variance estimator.
+
+        Args:
+            spec: Estimator specification declaring name and scale bounds.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst scaling proxy from block-aggregated variance decay.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
 
         def stat(z: np.ndarray) -> float | None:
@@ -641,13 +635,27 @@ class VarianceResidualEstimator(BaseEstimator):
     VERSION = "0.2.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the variance-of-residuals estimator.
+
+        Args:
+            spec: Estimator specification declaring scale bounds and ``detrend_order``.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst proxy from block-wise detrended residual variances.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
 
         def stat(z: np.ndarray) -> float | None:

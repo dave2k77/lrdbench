@@ -382,6 +382,7 @@ estimators:
   supports_ci: false
   supports_diagnostics: true
   params:
+    input_representation: increments
     n_scales: 16
 - name: Higuchi
   family: geometric
@@ -389,6 +390,7 @@ estimators:
   supports_ci: false
   supports_diagnostics: true
   params:
+    input_representation: increments
     k_max: 32
 - name: WaveletOLS
   family: wavelet

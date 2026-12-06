@@ -12,6 +12,7 @@ from lrdbench.output_contract import (
 
 
 def test_public_output_contract_declares_required_files_and_columns() -> None:
+    assert PUBLIC_OUTPUT_CONTRACT_VERSION == "1.2.0"
     assert PUBLIC_OUTPUT_CONTRACT["contract_version"] == PUBLIC_OUTPUT_CONTRACT_VERSION
     assert "tables/run_summary.csv" in PUBLIC_OUTPUT_CONTRACT["required_files"]["summary"]
     assert "raw/metrics.csv" in PUBLIC_OUTPUT_CONTRACT["required_files"]["raw_result_store"]
@@ -21,6 +22,8 @@ def test_public_output_contract_declares_required_files_and_columns() -> None:
         "benchmark_name",
         "mode",
     ]
+    assert "stratum_json" in PUBLIC_OUTPUT_CONTRACT["required_columns"]["tables/uncertainty_calibration.csv"]
+    assert "time_axis_path" in PUBLIC_OUTPUT_CONTRACT["required_columns"]["raw/records.csv"]
     assert "metadata_json" in PUBLIC_OUTPUT_CONTRACT["required_columns"]["raw/metrics.csv"]
 
 

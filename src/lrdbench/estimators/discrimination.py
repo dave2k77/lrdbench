@@ -17,12 +17,13 @@ import math
 
 import numpy as np
 
+from lrdbench._numerics import dfa_fluctuation_curve, ols_slope
 from lrdbench.estimators._fit_utils import fit_with_block_bootstrap
 from lrdbench.estimators.spectral import (
     _arfima_spectrum_shape,
     _log_periodogram_regression_d,
     _modified_local_whittle_d,
-    _whittle_arfima_d,
+    _whittle_arfima_from_spectrum,
 )
 from lrdbench.estimators.temporal import _dfa_hurst, _rs_hurst_proxy
 from lrdbench.interfaces import BaseEstimator
@@ -51,57 +52,17 @@ def _dfa_fluctuation_curve(
     x: np.ndarray, *, detrend_order: int = 1, min_scale: int = 8, max_scale: int | None = None
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Return (log scale, log fluctuation) points of the DFA curve, for slope analysis."""
-    x = np.asarray(x, dtype=float)
-    n = x.size
-    if n < 64:
-        return None
-    y = np.cumsum(x - np.mean(x))
-    if max_scale is None:
-        max_scale = n // 4
-    max_scale = min(max_scale, n // 2)
-    order = max(0, int(detrend_order))
-    scales: list[int] = []
-    s = min_scale
-    while s <= max_scale:
-        scales.append(int(s))
-        s = int(max(s + 1, round(s * 1.25)))
-    log_s: list[float] = []
-    log_f: list[float] = []
-    for box in scales:
-        if box < order + 2:
-            continue
-        n_seg = n // box
-        if n_seg < 2:
-            continue
-        t = np.arange(box, dtype=float)
-        rss = 0.0
-        count = 0
-        for seg in range(n_seg):
-            seg_y = y[seg * box : (seg + 1) * box]
-            if order == 0:
-                fit = np.full_like(seg_y, float(np.mean(seg_y)))
-            else:
-                a = np.vander(t, order + 1, increasing=True)
-                coef, _, _, _ = np.linalg.lstsq(a, seg_y, rcond=None)
-                fit = a @ coef
-            resid = seg_y - fit
-            rss += float(np.sum(resid * resid))
-            count += box
-        if count == 0 or rss <= 0.0:
-            continue
-        log_s.append(math.log(float(box)))
-        log_f.append(0.5 * math.log(rss / count))
-    if len(log_s) < 4:
-        return None
-    return np.asarray(log_s, dtype=float), np.asarray(log_f, dtype=float)
+    return dfa_fluctuation_curve(
+        x,
+        detrend_order=detrend_order,
+        min_scale=min_scale,
+        max_scale=max_scale,
+        min_points=4,
+    )
 
 
 def _band_slope(xs: np.ndarray, ys: np.ndarray) -> float | None:
-    xm = float(np.mean(xs))
-    denom = float(np.sum((xs - xm) ** 2))
-    if denom < 1e-20:
-        return None
-    return float(np.sum((xs - xm) * (ys - float(np.mean(ys)))) / denom)
+    return ols_slope(xs, ys, min_points=2)
 
 
 def _ar_yule_walker(x: np.ndarray, p: int) -> tuple[np.ndarray, float] | None:
@@ -141,17 +102,40 @@ class ThresholdHurstDiscriminator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the threshold-Hurst discriminator.
+
+        Args:
+            spec: Estimator specification declaring ``base``, ``h0``, and ``width``.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Score ``lrd_class`` evidence via sigmoid transformation of a base Hurst fit.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` with decision score in ``[0, 1]``.
+        """
         params = dict(self._spec.parameter_schema)
         base = str(params.get("base", "dfa")).lower()
         h0 = float(params.get("h0", 0.55))
         width = float(params.get("width", 0.05))
+        if not np.isfinite(width) or width <= 0.0:
+            return EstimateResult(
+                record_id=record.record_id,
+                estimator_name=self._spec.name,
+                point=None,
+                valid=False,
+                failure_reason="width_must_be_positive",
+                estimator_version=self.VERSION,
+            )
 
         def stat(z: np.ndarray) -> float | None:
             h = _hurst_by_base(z, base)
@@ -192,13 +176,27 @@ class LowFreqSpectralDiscriminator(BaseEstimator):
     VERSION = "0.2.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the low-frequency spectral discriminator.
+
+        Args:
+            spec: Estimator specification declaring ``m_power``, ``d0``, and ``width``.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Score ``lrd_class`` evidence from ultra-low-frequency local Whittle ``d``.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` with decision score in ``[0, 1]``.
+        """
         params = dict(self._spec.parameter_schema)
         m_power = float(params.get("m_power", 0.45))
         d0 = float(params.get("d0", 0.075))
@@ -242,13 +240,27 @@ class ScaleCrossoverDiscriminator(BaseEstimator):
     VERSION = "0.1.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the large-scale DFA crossover discriminator.
+
+        Args:
+            spec: Estimator specification declaring ``h0`` and ``width``.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Score ``lrd_class`` evidence from the coarse-band DFA scaling slope.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` with decision score in ``[0, 1]``.
+        """
         params = dict(self._spec.parameter_schema)
         h0 = float(params.get("h0", 0.55))
         width = float(params.get("width", 0.06))
@@ -277,16 +289,24 @@ def _ic_model_select_score(
     """
     x = np.asarray(x, dtype=float)
     n = x.size
-    if n < 128:
+    if x.ndim != 1 or n < 128 or not np.isfinite(x).all():
         return None
     x = x - float(np.mean(x))
+    std = float(np.std(x))
+    if not np.isfinite(std) or std <= 0.0:
+        return None
+    x = x / std
     m = n // 2 - 1
+    if m < 8:
+        return None
     j = np.arange(1, m + 1, dtype=float)
     lam = 2.0 * np.pi * j / n
+    # Normalise by empirical std on one shared FFT grid so both ARFIMA(0,d,0)
+    # and AR(p) Whittle likelihoods use identical 2*pi periodogram scaling.
     fft = np.fft.rfft(x)
     i_per = np.maximum((np.abs(fft[1 : m + 1]) ** 2) / (2.0 * math.pi * n), 1e-20)
 
-    d = _whittle_arfima_d(x, m=m)
+    d = _whittle_arfima_from_spectrum(lam, i_per)
     if d is None:
         return None
     h_shape = _arfima_spectrum_shape(lam, d)
@@ -330,13 +350,27 @@ class ICModelSelectDiscriminator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the Whittle-BIC model-selection discriminator.
+
+        Args:
+            spec: Estimator specification declaring ``ar_orders`` and ``scale``.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Score ``lrd_class`` via Whittle-BIC margin between ARFIMA(0, d, 0) and best AR(p).
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` with decision score in ``[0, 1]``.
+        """
         params = dict(self._spec.parameter_schema)
         orders_raw = params.get("ar_orders", [0, 1, 2])
         ar_orders = tuple(int(o) for o in orders_raw)

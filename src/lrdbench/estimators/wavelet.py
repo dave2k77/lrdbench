@@ -1,3 +1,5 @@
+"""Wavelet-domain scaling estimators (Abry-Veitch, Bardet, OLS, Jensen heuristic, Whittle)."""
+
 from __future__ import annotations
 
 import math
@@ -8,6 +10,7 @@ import pywt
 from scipy.optimize import minimize_scalar
 from scipy.special import polygamma, psi
 
+from lrdbench._numerics import ols_slope
 from lrdbench.estimators._fit_utils import fit_with_block_bootstrap
 from lrdbench.interfaces import BaseEstimator
 from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
@@ -79,14 +82,7 @@ def _collect_detail_scales(
 
 
 def _ols_slope_log2(j: np.ndarray, v: np.ndarray) -> float | None:
-    log2v = np.log2(np.maximum(v, 1e-30))
-    jm = float(np.mean(j))
-    ym = float(np.mean(log2v))
-    denom = float(np.sum((j - jm) ** 2))
-    if denom < 1e-20:
-        return None
-    s = float(np.sum((j - jm) * (log2v - ym)) / denom)
-    return s if np.isfinite(s) else None
+    return ols_slope(j, np.log2(np.maximum(v, 1e-30)), min_points=2)
 
 
 def _wls_slope_log2(j: np.ndarray, v: np.ndarray, n: np.ndarray) -> float | None:
@@ -129,7 +125,7 @@ def _wavelet_whittle_fit(
     j_arr, v_arr, n_arr = packed
 
     def nll(h: float) -> float:
-        if not 0.05 < h < 0.995:
+        if not 0.005 < h < 0.995:
             return 1e12
         # Detail variance scales as 2^{level (2H-1)} for fGn-type signals.
         beta = 2.0 * h - 1.0
@@ -144,10 +140,10 @@ def _wavelet_whittle_fit(
         pred = c_scale * mu
         return float(np.sum(n_arr * (np.log(pred) + v_arr / pred)))
 
-    res = minimize_scalar(nll, bounds=(0.06, 0.994), method="bounded")
+    res = minimize_scalar(nll, bounds=(0.01, 0.994), method="bounded")
     if not res.success or not np.isfinite(res.fun):
         return None, False
-    boundary_hit = bool(res.x <= 0.06 + 1e-4 or res.x >= 0.994 - 1e-4)
+    boundary_hit = bool(res.x <= 0.01 + 1e-4 or res.x >= 0.994 - 1e-4)
     return float(np.clip(res.x, 1e-4, 1.0 - 1e-4)), boundary_hit
 
 
@@ -276,13 +272,27 @@ class WaveletAbryVeitchEstimator(BaseEstimator):
     VERSION = "0.4.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the Abry-Veitch wavelet estimator.
+
+        Args:
+            spec: Estimator specification declaring wavelet and octave drop bounds.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst scaling proxy via chi-square bias-corrected WLS across octaves.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 2))
@@ -309,13 +319,27 @@ class WaveletBardetEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the Bardet-type weighted wavelet estimator.
+
+        Args:
+            spec: Estimator specification declaring wavelet and octave drop bounds.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst scaling proxy via coefficient-count weighted log-scale regression.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 1))
@@ -346,13 +370,27 @@ class WaveletOLSEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the ordinary least-squares wavelet estimator.
+
+        Args:
+            spec: Estimator specification declaring wavelet and octave drop bounds.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst scaling proxy from unweighted log2 detail-variance regression.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 1))
@@ -383,13 +421,27 @@ class WaveletJensenEstimator(BaseEstimator):
     VERSION = "0.3.1"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the two-band wavelet slope extrapolation estimator.
+
+        Args:
+            spec: Estimator specification declaring wavelet and fine/coarse octave bands.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate clipped two-band Hurst extrapolation while logging unclipped values.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         wavelet = str(params.get("wavelet", "db4"))
         fb = params.get("fine_band", (2, 4))
@@ -398,10 +450,15 @@ class WaveletJensenEstimator(BaseEstimator):
         coarse_band = (int(cb[0]), int(cb[1]))
         min_n = max(256, int(pywt.Wavelet(wavelet).dec_len - 1) * (2 ** max(fine_band[1], coarse_band[1])))
 
+        point_jensen: dict[str, object] = {}
+
         def stat(z: np.ndarray) -> float | None:
-            val, _, _ = _wavelet_jensen_h(
+            val, clipped, h_raw = _wavelet_jensen_h(
                 z, wavelet=wavelet, fine_band=fine_band, coarse_band=coarse_band
             )
+            if z is record.values:
+                point_jensen["clipped"] = clipped
+                point_jensen["h_raw"] = h_raw
             return val
 
         result = fit_with_block_bootstrap(
@@ -414,10 +471,10 @@ class WaveletJensenEstimator(BaseEstimator):
         )
         if not result.valid:
             return result
-        _, clipped, h_raw = _wavelet_jensen_h(
-            record.values, wavelet=wavelet, fine_band=fine_band, coarse_band=coarse_band
-        )
-        outside = h_raw is not None and not (0.0 < h_raw < 1.0)
+        clipped = bool(point_jensen.get("clipped", False))
+        h_raw_obj = point_jensen.get("h_raw")
+        h_raw = float(h_raw_obj) if isinstance(h_raw_obj, (int, float)) else None
+        outside = h_raw is not None and not (0.0 <= h_raw <= 1.0)
         warnings_t = result.warnings
         if clipped:
             warnings_t += ("estimate_outside_nominal_hurst_range",)
@@ -440,21 +497,40 @@ class WaveletWhittleEstimator(BaseEstimator):
     VERSION = "0.3.1"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the wavelet Whittle estimator.
+
+        Args:
+            spec: Estimator specification declaring wavelet and octave drop bounds.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate Hurst scaling proxy by optimising the wavelet-domain Whittle likelihood.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         wavelet = str(params.get("wavelet", "db4"))
         j_hi = int(params.get("j_drop_high", 1))
         j_lo = int(params.get("j_drop_low", 1))
         min_n = _wavelet_min_length(wavelet, j_hi, j_lo)
 
+        point_whittle: dict[str, bool] = {}
+
         def stat(z: np.ndarray) -> float | None:
-            return _wavelet_whittle_h(z, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo)
+            est, bh = _wavelet_whittle_fit(z, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo)
+            if z is record.values:
+                point_whittle["boundary_hit"] = bh
+            return est
 
         result = fit_with_block_bootstrap(
             record,
@@ -466,16 +542,14 @@ class WaveletWhittleEstimator(BaseEstimator):
         )
         if not result.valid:
             return result
-        _, boundary_hit = _wavelet_whittle_fit(
-            record.values, wavelet=wavelet, j_drop_high=j_hi, j_drop_low=j_lo
-        )
+        boundary_hit = point_whittle.get("boundary_hit", False)
         warnings_t = result.warnings + (("wavelet_whittle_boundary_hit",) if boundary_hit else ())
         return replace(
             result,
             warnings=warnings_t,
             diagnostics={
                 **result.diagnostics,
-                "optimization_bounds": (0.06, 0.994),
+                "optimization_bounds": (0.01, 0.994),
                 "optimization_boundary_hit": boundary_hit,
                 "point_clipped": False,
             },

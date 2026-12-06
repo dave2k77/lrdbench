@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from lrdbench._numerics import ols_slope
 from lrdbench.estimators._fit_utils import fit_with_block_bootstrap
 from lrdbench.interfaces import BaseEstimator
 from lrdbench.schema import EstimateResult, EstimatorSpec, SeriesRecord
@@ -80,15 +81,8 @@ def _acf_exponential_tau(
     if int(mask.sum()) < 3:
         return None
 
-    k = lags[mask]
-    y = np.log(rho[mask])
-    kbar = float(k.mean())
-    ybar = float(y.mean())
-    denom = float(np.sum((k - kbar) ** 2))
-    if denom <= 0.0:
-        return None
-    slope = float(np.sum((k - kbar) * (y - ybar)) / denom)
-    if slope >= -1e-8:  # flat or growing ACF -> no finite decay timescale
+    slope = ols_slope(lags[mask], np.log(rho[mask]), min_points=3)
+    if slope is None or slope >= -1e-8:  # flat or growing ACF -> no finite decay timescale
         return None
     tau = -1.0 / slope
     if not np.isfinite(tau) or tau <= 0.0:
@@ -107,13 +101,27 @@ class ACFDecayEstimator(BaseEstimator):
     VERSION = "0.2.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the ACF exponential-decay timescale estimator.
+
+        Args:
+            spec: Estimator specification declaring ``timescale_tau`` parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate exponential autocorrelation decay constant ``tau`` in samples.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         max_lag = int(params["max_lag"]) if params.get("max_lag") is not None else None
         rho_floor = float(params.get("rho_floor", 0.1))

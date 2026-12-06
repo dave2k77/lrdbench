@@ -786,3 +786,151 @@ def test_torch_model_is_cached_across_fits(monkeypatch: pytest.MonkeyPatch, tmp_
     assert first.point == second.point  # deterministic, same cached weights
     info = data_driven._cached_torch_model.cache_info()
     assert info.hits >= 1  # second fit reused the cached model
+
+
+def test_data_driven_estimators_reject_constant_nonfinite_and_cache_mtime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(data_driven, "sklearn_available", lambda: True)
+    data_driven._cached_pickle.cache_clear()
+    model_path = tmp_path / "rf.pkl"
+    data_driven._write_pickle(
+        model_path,
+        {
+            "model": PredictConstant(1.5),
+            "training_summary": {"n_training_records": 4, "target_min": 0.1, "target_max": 0.9},
+            "max_lag": 4,
+        },
+    )
+    est = MLRandomForestEstimator(_spec("MLRandomForest", {"model_path": str(model_path), "max_lag": 4}))
+
+    const_out = est.fit(_record(np.ones(64)))
+    assert not const_out.valid
+    assert const_out.failure_reason == "constant_input_series"
+
+    nan_arr = np.sin(np.linspace(0.0, 6.0, 64))
+    nan_arr[4] = np.nan
+    nan_out = est.fit(_record(nan_arr))
+    assert not nan_out.valid
+    assert nan_out.failure_reason == "nonfinite_input_series"
+
+    inf_arr = np.sin(np.linspace(0.0, 6.0, 64))
+    inf_arr[5] = np.inf
+    inf_out = est.fit(_record(inf_arr))
+    assert not inf_out.valid
+    assert inf_out.failure_reason == "nonfinite_input_series"
+
+    clipped = est.fit(_record(np.sin(np.linspace(0.0, 6.0, 64))))
+    assert clipped.valid
+    assert clipped.point == pytest.approx(0.9)
+    assert clipped.diagnostics["point_clipped"] is True
+    assert clipped.diagnostics["raw_point"] == pytest.approx(1.5)
+
+    # Rewriting model file at same path with new mtime invalidates pickle cache.
+    import os
+
+    st = model_path.stat()
+    data_driven._write_pickle(
+        model_path,
+        {
+            "model": PredictConstant(0.4),
+            "training_summary": {"n_training_records": 4, "target_min": 0.1, "target_max": 0.9},
+            "max_lag": 4,
+        },
+    )
+    os.utime(model_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+    refreshed = est.fit(_record(np.sin(np.linspace(0.0, 6.0, 64))))
+    assert refreshed.valid
+    assert refreshed.point == pytest.approx(0.4)
+
+
+@requires_torch
+def test_torch_estimator_rejects_constant_and_nonfinite_inputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(data_driven, "torch_available", lambda: True)
+    records = [
+        _record(np.sin(np.linspace(0.0, 4.0, 64)), truth=0.4, record_id="r0"),
+        _record(np.sin(np.linspace(0.0, 4.0, 64)) + 1.0, truth=0.7, record_id="r1"),
+    ]
+    model_path = tmp_path / "cnn_guard.pt"
+    data_driven.train_torch_model(
+        "MLCNN", records, params={"sequence_length": 16}, artefact_path=model_path
+    )
+    est = MLCNNEstimator(_spec("MLCNN", {"model_path": str(model_path)}))
+    const_out = est.fit(_record(np.full(64, 3.0)))
+    assert not const_out.valid
+    assert const_out.failure_reason == "constant_input_series"
+    nan_arr = np.sin(np.linspace(0.0, 6.0, 64))
+    nan_arr[10] = np.nan
+    nan_out = est.fit(_record(nan_arr))
+    assert not nan_out.valid
+    assert nan_out.failure_reason == "nonfinite_input_series"
+
+
+def test_sklearn_and_torch_fit_batch_match_fit_and_preserve_global_rng(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(data_driven, "sklearn_available", lambda: True)
+    data_driven._cached_pickle.cache_clear()
+    rf_path = tmp_path / "rf_batch.pkl"
+    data_driven._write_pickle(
+        rf_path,
+        {
+            "model": PredictConstant(0.65),
+            "training_summary": {"n_training_records": 4, "target_min": 0.1, "target_max": 0.9},
+            "max_lag": 4,
+        },
+    )
+    rf = MLRandomForestEstimator(_spec("MLRandomForest", {"model_path": str(rf_path), "max_lag": 4}))
+    valid_sig = _record(np.sin(np.linspace(0.0, 6.0, 64)), record_id="v0")
+    const_sig = _record(np.ones(64), record_id="c0")
+    nan_arr = np.sin(np.linspace(0.0, 6.0, 64))
+    nan_arr[2] = np.nan
+    nan_sig = _record(nan_arr, record_id="n0")
+    short_sig = _record(np.sin(np.linspace(0.0, 1.0, 8)), record_id="s0")
+    mixed = [valid_sig, const_sig, nan_sig, short_sig]
+
+    batch_rf = rf.fit_batch(mixed)
+    single_rf = [rf.fit(rec) for rec in mixed]
+    assert rf.fit_batch([]) == []
+    for a, b in zip(batch_rf, single_rf, strict=True):
+        assert a.record_id == b.record_id
+        assert a.valid == b.valid
+        assert a.failure_reason == b.failure_reason
+        assert a.point == pytest.approx(b.point) if a.point is not None else b.point is None
+
+    if not data_driven.torch_available():
+        return
+    import torch
+
+    train_recs = [
+        _record(np.sin(np.linspace(0.0, 4.0, 64)), truth=0.4, record_id="r0"),
+        _record(np.sin(np.linspace(0.0, 4.0, 64)) + 1.0, truth=0.7, record_id="r1"),
+    ]
+    pt_path = tmp_path / "cnn_batch.pt"
+    before_rng = torch.random.get_rng_state()
+    summary = data_driven.train_torch_model(
+        "MLCNN",
+        train_recs,
+        params={"sequence_length": 16, "device": "cpu", "random_state": 7},
+        artefact_path=pt_path,
+    )
+    after_rng = torch.random.get_rng_state()
+    assert torch.equal(before_rng, after_rng)
+    assert summary["device"] == "cpu"
+    ckpt = torch.load(pt_path, map_location="cpu", weights_only=True)
+    assert all(tensor.device.type == "cpu" for tensor in ckpt["state_dict"].values())
+
+    cnn = MLCNNEstimator(_spec("MLCNN", {"model_path": str(pt_path), "device": "cpu"}))
+    batch_nn = cnn.fit_batch(mixed)
+    single_nn = [cnn.fit(rec) for rec in mixed]
+    assert cnn.fit_batch([]) == []
+    for a, b in zip(batch_nn, single_nn, strict=True):
+        assert a.record_id == b.record_id
+        assert a.valid == b.valid
+        assert a.failure_reason == b.failure_reason
+        if a.point is not None:
+            assert a.point == pytest.approx(b.point, abs=1e-6)
+        else:
+            assert b.point is None

@@ -337,3 +337,36 @@ def test_unknown_observational_source_type_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="unknown observational source.type"):
         load_observational_records(manifest, base_dir=Path("."), global_seed=1)
+
+
+def test_inline_table_preserves_metadata_sampling_rate_time_axis_and_qc() -> None:
+    manifest = _manifest(
+        {
+            "type": "inline_table",
+            "series": [
+                {
+                    "record_id": "inl_1",
+                    "values": [1.0, float("nan"), 2.0, 3.0],
+                    "time_axis": [0.0, 0.1, 0.2, 0.3],
+                    "sampling_rate": 10.0,
+                    "missing_policy": "drop",
+                    "metadata": {"subject": "s01"},
+                }
+            ],
+        }
+    )
+    recs = load_observational_records(manifest, base_dir=Path("."), global_seed=5)
+    assert len(recs) == 1
+    assert recs[0].sampling_rate == 10.0
+    assert recs[0].time_axis is not None and recs[0].time_axis.tolist() == [0.0, 0.2, 0.3]
+    assert recs[0].annotations["subject"] == "s01"
+    assert recs[0].annotations["qc"]["interior_missing_count"] == 1
+
+    manifest_err = _manifest(
+        {
+            "type": "inline_table",
+            "series": [{"record_id": "inl_nan", "values": [1.0, float("nan"), 2.0]}],
+        }
+    )
+    with pytest.raises(ValueError, match="missing_policy='error'"):
+        load_observational_records(manifest_err, base_dir=Path("."), global_seed=5)

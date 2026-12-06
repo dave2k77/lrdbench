@@ -1,3 +1,5 @@
+"""Approximate lognormal multifractal random walk (MRW) increment generator."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -13,12 +15,16 @@ from lrdbench.schema import ProvenanceRecord, SeriesRecord, TruthSpec
 
 
 class MRWGenerator(BaseGenerator):
+    """Benchmark generator for multifractal intermittent increment processes."""
+
     @property
     def family(self) -> str:
+        """Generator family key (``'MRW'``)."""
         return "MRW"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return "0.1.0"
 
     def generate(
@@ -29,6 +35,18 @@ class MRWGenerator(BaseGenerator):
         seed: int | None,
         manifest_id: str | None,
     ) -> SeriesRecord:
+        """Generate MRW increments with declared Hurst scaling proxy truth.
+
+        Args:
+            record_id: Deterministic record identifier.
+            params: Generator parameters (``n``, ``H``, optional ``sigma``, ``lambda2``,
+                ``integral_scale``).
+            seed: Deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+
+        Returns:
+            Populated :class:`SeriesRecord`.
+        """
         n = int(params["n"])
         hurst = float(params["H"])
         sigma = float(params.get("sigma", 1.0))

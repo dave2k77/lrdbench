@@ -189,3 +189,49 @@ def test_public_medium_manifests_load(repo_root: Path) -> None:
         assert manifest.manifest_id.startswith("public_medium_")
         assert manifest.estimator_specs
         assert manifest.metric_specs
+
+
+def test_validation_rejects_zero_replicates_bad_record_id_and_include_raw_false_stress() -> None:
+    bad_reps = {
+        "manifest_id": "bad_reps",
+        "name": "bad reps",
+        "mode": "ground_truth",
+        "source": {
+            "type": "generator_grid",
+            "generators": [{"family": "fGn", "params": {"H": [0.5], "n": [64]}, "replicates": 0}],
+        },
+        "estimators": [{"name": "RS", "family": "temporal", "target_estimand": "hurst_scaling_proxy"}],
+        "metrics": ["mae"],
+    }
+    with pytest.raises(ManifestValidationError, match="replicates"):
+        manifest_from_mapping(bad_reps)
+
+    bad_rid = {
+        "manifest_id": "bad_rid",
+        "name": "bad rid",
+        "mode": "observational",
+        "source": {
+            "type": "inline_table",
+            "series": [{"record_id": "../escape", "values": [1.0, 2.0, 3.0, 4.0]}],
+        },
+        "estimators": [{"name": "DFA", "family": "temporal", "target_estimand": "hurst_scaling_proxy"}],
+        "metrics": ["runtime"],
+    }
+    with pytest.raises(ManifestValidationError, match="path separators"):
+        manifest_from_mapping(bad_rid)
+
+    bad_stress = {
+        "manifest_id": "bad_stress",
+        "name": "bad stress",
+        "mode": "stress_test",
+        "source": {
+            "type": "generator_grid",
+            "generators": [{"family": "fGn", "params": {"H": [0.5], "n": [64]}, "replicates": 1}],
+        },
+        "contamination": {"operators": [{"name": "level_shift", "params": {"shift": [0.5]}}]},
+        "preprocessing": {"include_raw": False, "operators": [{"name": "rolling_zscore", "params": {"window": [16]}}]},
+        "estimators": [{"name": "DFA", "family": "temporal", "target_estimand": "hurst_scaling_proxy"}],
+        "metrics": ["mae"],
+    }
+    with pytest.raises(ManifestValidationError, match="include_raw=false"):
+        manifest_from_mapping(bad_stress)

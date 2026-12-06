@@ -229,10 +229,16 @@ def test_fgn_and_fbm_covariance_operators_include_declared_jitter(hurst):
     n, sigma = 9, 2.0
     # Recover the simulator's complete linear map, without a sampling-error tolerance.
     fgn_factor = np.column_stack(
-        [_signal.simulate_fgn(n, hurst, _BasisNoise(k), sigma=sigma) for k in range(n)]
+        [
+            _signal.simulate_fgn(n, hurst, _BasisNoise(k), sigma=sigma, method="cholesky")
+            for k in range(n)
+        ]
     )
     fbm_factor = np.column_stack(
-        [_signal.simulate_fbm(n + 1, hurst, _BasisNoise(k), sigma=sigma)[1:] for k in range(n)]
+        [
+            _signal.simulate_fbm(n + 1, hurst, _BasisNoise(k), sigma=sigma, method="cholesky")[1:]
+            for k in range(n)
+        ]
     )
     times = np.arange(n + 1)
     fbm_cov = (

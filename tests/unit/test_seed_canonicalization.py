@@ -139,3 +139,12 @@ def test_all_builtin_transforms_retain_the_assigned_seed(
     assert child.provenance is not None
     assert child.provenance.seed == 123
     assert child.provenance.parent_id == record.record_id
+
+
+def test_numpy_scalars_match_native_python_seed_tokens() -> None:
+    assert derive_seed(np.int64(17), "suite", {"n": np.int64(128), "H": np.float64(0.7)}) == derive_seed(
+        17, "suite", {"n": 128, "H": 0.7}
+    )
+    assert derive_seed(17, np.bool_(True)) == derive_seed(17, True)
+    with pytest.raises(TypeError, match="global_seed must be an integer"):
+        derive_seed(np.bool_(True), "suite")  # type: ignore[arg-type]

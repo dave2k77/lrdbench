@@ -1,3 +1,5 @@
+"""Estimator implementations across temporal, spectral, geometric, wavelet, timescale, and ML families."""
+
 from lrdbench.estimators.data_driven import (
     MLCNNEstimator,
     MLLSTMEstimator,

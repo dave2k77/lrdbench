@@ -1,7 +1,11 @@
+"""OpenNeuro EEG dataset downloader and EEGLAB ``.set`` conversion utilities."""
+
 from __future__ import annotations
 
-import csv
 import json
+import os
+import shutil
+import tempfile
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -19,12 +23,31 @@ DEFAULT_DS002691_CHANNELS = ("E1", "E8", "E16", "E24")
 
 @dataclass(frozen=True)
 class EeglabRecording:
+    """In-memory continuous EEG array extracted from an EEGLAB ``.set`` file.
+
+    Attributes:
+        data: 2-D float64 array shaped ``(channels, samples)``.
+        sampling_rate: Sampling rate in Hz.
+        channel_labels: Ordered channel names extracted from ``chanlocs``.
+    """
+
     data: np.ndarray
     sampling_rate: float
     channel_labels: tuple[str, ...]
 
     @classmethod
     def from_set_file(cls, path: str | Path) -> EeglabRecording:
+        """Load an embedded-data EEGLAB ``.set`` MAT file into an :class:`EeglabRecording`.
+
+        Args:
+            path: Filesystem path to an EEGLAB ``.set`` file.
+
+        Returns:
+            Populated :class:`EeglabRecording`.
+
+        Raises:
+            ValueError: If numeric data are stored externally or not 2-D.
+        """
         mat = loadmat(path, squeeze_me=True, struct_as_record=False)
         container = mat.get("EEG")
         if container is not None:
@@ -47,6 +70,17 @@ class EeglabRecording:
         return cls(data=arr, sampling_rate=sampling_rate, channel_labels=labels)
 
     def channel_indices(self, channels: Sequence[str]) -> dict[str, int]:
+        """Resolve requested channel labels to 0-based row indices in ``self.data``.
+
+        Args:
+            channels: Sequence of desired channel label names.
+
+        Returns:
+            Mapping from channel label to integer row index.
+
+        Raises:
+            ValueError: If one or more requested labels are absent.
+        """
         label_to_idx = {label: i for i, label in enumerate(self.channel_labels)}
         missing = [channel for channel in channels if channel not in label_to_idx]
         if missing:
@@ -88,6 +122,28 @@ def convert_eeglab_subject_to_csv_records(
     condition: str = "continuous_window",
     preprocessing: str = "openneuro_raw_eeglab_export_demeaned_per_window",
 ) -> list[dict[str, Any]]:
+    """Slice fixed windows from an EEGLAB subject file into demeaned CSV series.
+
+    Args:
+        eeg_path: Path to the subject's EEGLAB ``.set`` file.
+        output_dir: Directory where per-window CSV files are written.
+        dataset_id: Dataset identifier used in record filenames and metadata.
+        dataset_version: Dataset version string recorded in metadata.
+        subject: BIDS subject identifier.
+        task: BIDS task name.
+        channels: Channel labels to extract.
+        window_seconds: Window duration in seconds.
+        max_windows: Maximum non-overlapping windows exported per channel.
+        session: Optional BIDS session identifier.
+        condition: Condition annotation stored in block metadata.
+        preprocessing: Provenance label describing the export step.
+
+    Returns:
+        List of ``csv_series_index`` manifest entry dictionaries.
+
+    Raises:
+        ValueError: If the recording is shorter than one window or window size < 2 samples.
+    """
     recording = EeglabRecording.from_set_file(eeg_path)
     channel_indices = recording.channel_indices(channels)
     output_dir = Path(output_dir)
@@ -144,25 +200,49 @@ def convert_eeglab_subject_to_csv_records(
 
 
 def _write_series_csv(
-    path: Path, values: np.ndarray, sampling_rate: float, *, start_sample: int) -> None:
-    with path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=("time_seconds", "value"))
-        writer.writeheader()
-        for i, value in enumerate(values):
-            writer.writerow(
-                {
-                    "time_seconds": float((start_sample + i) / sampling_rate),
-                    "value": float(value),
-                }
-            )
+    path: Path, values: np.ndarray, sampling_rate: float, *, start_sample: int
+) -> None:
+    arr = np.asarray(values, dtype=np.float64)
+    times = (np.arange(arr.size, dtype=np.float64) + float(start_sample)) / float(sampling_rate)
+    body = "\n".join(f"{t},{v}" for t, v in zip(times.tolist(), arr.tolist(), strict=True))
+    content = f"time_seconds,value\n{body}\n" if body else "time_seconds,value\n"
+    path.write_text(content, encoding="utf-8")
 
 
-def download_openneuro_file(dataset_id: str, relative_path: str, destination: Path) -> Path:
+def download_openneuro_file(
+    dataset_id: str, relative_path: str, destination: Path, *, timeout: float = 60.0
+) -> Path:
+    """Download a file from OpenNeuro S3 atomically into ``destination``.
+
+    Args:
+        dataset_id: OpenNeuro dataset identifier (e.g. ``'ds002691'``).
+        relative_path: Dataset-relative path within the S3 bucket.
+        destination: Target local file path.
+        timeout: Socket timeout in seconds for the HTTP request.
+
+    Returns:
+        Path to the existing or downloaded local file.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.is_file() and destination.stat().st_size > 0:
         return destination
     url = f"{OPENNEURO_S3_BASE}/{dataset_id}/{relative_path}"
-    urllib.request.urlretrieve(url, destination)  # noqa: S310
+    with (
+        urllib.request.urlopen(url, timeout=timeout) as resp,  # noqa: S310
+        tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            delete=False,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+        ) as tmp,
+    ):
+        shutil.copyfileobj(resp, tmp)
+        tmp_path = Path(tmp.name)
+    try:
+        os.replace(tmp_path, destination)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return destination
 
 
@@ -175,6 +255,20 @@ def prepare_ds002691_pilot(
     max_windows: int = 1,
     dataset_version: str = "1.1.0",
 ) -> list[dict[str, Any]]:
+    """Download and convert the OpenNeuro ``ds002691`` EEG observational pilot.
+
+    Args:
+        output_root: Base directory holding ``raw/`` downloads and ``csv/`` windows.
+        subjects: Subject IDs to fetch from OpenNeuro.
+        channels: EEG channel labels to export.
+        window_seconds: Window duration in seconds.
+        max_windows: Maximum windows per subject channel.
+        dataset_version: OpenNeuro dataset release tag.
+
+    Returns:
+        Manifest ``series`` entry blocks with paths normalised relative to
+        ``configs/suites`` when possible.
+    """
     output_root = Path(output_root)
     raw_dir = output_root / "raw"
     csv_dir = output_root / "csv"
@@ -206,12 +300,26 @@ def prepare_ds002691_pilot(
             )
         )
     # Keep paths manifest-relative to configs/suites.
+    suites_root = Path("configs/suites")
     for block in blocks:
-        block["path"] = str(Path(block["path"]).as_posix()).replace("configs/suites/", "")
+        rel_path = Path(block["path"])
+        try:
+            block["path"] = rel_path.relative_to(suites_root).as_posix()
+        except ValueError:
+            block["path"] = rel_path.as_posix()
     return blocks
 
 
 def write_ds002691_manifest(blocks: Sequence[dict[str, Any]], path: str | Path) -> Path:
+    """Write the observational-mode manifest YAML for the ``ds002691`` pilot.
+
+    Args:
+        blocks: Converted ``csv_series_index`` series entries.
+        path: Output YAML manifest file path.
+
+    Returns:
+        Resolved output manifest :class:`Path`.
+    """
     manifest = {
         "manifest_id": "openneuro_ds002691_pilot_v1",
         "name": "openneuro_ds002691_pilot",
@@ -364,6 +472,14 @@ def _pilot_estimators() -> list[dict[str, Any]]:
 
 
 def write_dataset_citation(output_root: str | Path) -> Path:
+    """Write ``dataset_citation.json`` attributing OpenNeuro ``ds002691``.
+
+    Args:
+        output_root: Pilot data directory receiving ``dataset_citation.json``.
+
+    Returns:
+        Path to the written citation JSON file.
+    """
     output_root = Path(output_root)
     citation = {
         "dataset": "OpenNeuro ds002691",

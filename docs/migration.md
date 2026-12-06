@@ -28,9 +28,10 @@ matter. This is not a promise of identical report row order or cross-platform fl
 
 Report environments and training summaries add `seed_derivation_version: 3` as runtime
 metadata, not a manifest selector. Its absence means the policy was not recorded; use the
-original producer rather than assuming a version. No required files or CSV columns change,
-so the public output contract remains `1.1.0`. This is an unreleased source change, not a
-published package release or a new scientific result.
+original producer rather than assuming a version. The public output contract advances
+to `1.2.0` to add `stratum_json` on `tables/uncertainty_calibration.csv`, `time_axis_path`
+on `raw/records.csv`, and ML model indexing in `artefacts/artefact_index.csv`. This is an
+unreleased source change, not a published package release or a new scientific result.
 
 ## 2.0.0
 

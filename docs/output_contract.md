@@ -17,27 +17,35 @@ manifest-dependent metric/stratum columns.
 --8<-- "configs/contracts/public_output_contract.json"
 ```
 
-Contract 1.1.0 added the conditional `raw/truths.csv` companion-truth ledger while retaining the
-1.0.0 columns in existing files. It stores primary and companion estimands on the same
-realisation, with `is_primary` identifying the primary truth. `raw/records.csv` retains only
-that primary truth. Conditional correction and stress tables carry paired-record identifiers.
+Contract 1.2.0 adds `stratum_json` to `tables/uncertainty_calibration.csv`,
+`time_axis_path` to `raw/records.csv` (saving non-null time axes under
+`raw/time_axes/<record_id>.npy`), and trained ML model / summary entries to
+`artefacts/artefact_index.csv` (with file SHA-256 hashes). Contract 1.1.0 added the
+conditional `raw/truths.csv` companion-truth ledger while retaining the 1.0.0 columns
+in existing files. It stores primary and companion estimands on the same realisation,
+with `is_primary` identifying the primary truth. `raw/records.csv` retains only that
+primary truth. Conditional correction and stress tables carry paired-record
+identifiers.
 
 The manifest snapshot is written whenever `BenchmarkManifest.raw_yaml` is available. This
 includes both YAML loading and `manifest_from_mapping()`; a directly constructed dataclass
 with `raw_yaml=None` does not produce that snapshot.
 
 Unreleased seed policy 3 adds the runtime `seed_derivation_version` to
-`manifest/environment.json` and ML training summaries. This is additive metadata, not a
-new required CSV field; contract `1.1.0` remains unchanged. Older reports without the field
-remain structurally valid but do not identify the new policy. See
+`manifest/environment.json` and ML training summaries as additive JSON metadata.
+Older reports without those fields remain structurally valid at their recorded
+contract version (`1.0.0` or `1.1.0`), but do not identify the newer policy. See
 [seed reproducibility](reproducibility.md#seed-policy-3-unreleased) before comparing streams.
 
 ## Persistence boundaries
 
 The public store also writes `run_summary.json`, signal arrays under
-`raw/values/<record_id>.npy`, and `raw/plugin_provenance.csv` when plugin provenance rows exist.
-`raw/records.csv` points to each array through `values_path`. Preserve or relocate referenced
-files when moving a report; the CSVs alone are not a self-contained signal archive.
+`raw/values/<record_id>.npy`, optional non-null time axes under
+`raw/time_axes/<record_id>.npy`, and `raw/plugin_provenance.csv` when plugin
+provenance rows exist. Required `raw/*.csv` tables are always emitted with
+contract headers even when empty. `raw/records.csv` points to each array through
+`values_path` and `time_axis_path`. Preserve or relocate referenced files when moving
+a report; the CSVs alone are not a self-contained signal archive.
 
 `raw/estimates.csv` retains points, endpoint fields, standard errors, validity, runtime,
 failure reasons, warnings and labelled bootstrap intervals. It does not persist the full
@@ -62,19 +70,18 @@ establish scientific validity. A passing check is structural validation, not a c
 
 ## Artefact inventories
 
-`artefacts/artefact_index.csv` inventories report artefacts known to the reporter, including
-metric tables, figures, environment metadata, HTML and the index itself. Its hash and dependency
-metadata are optional; their presence as columns does not mean all files have been hashed.
+`artefacts/artefact_index.csv` inventories report artefacts and ML model/training
+artefacts (including SHA-256 digests where available), covering metric tables,
+figures, environment metadata, HTML, and the index itself.
 
-`raw/artefacts.csv` records the returned report bundle and any model artefacts appended by the
-runner after report generation. Consequently it can contain model files absent from the reporter
-index. Neither inventory enumerates every signal array or every raw CSV in the directory.
+`raw/artefacts.csv` mirrors the full `ReportBundle.artefacts` inventory written
+by the result store. Neither inventory enumerates every raw signal array.
 
 ## Maintaining the specification
 
-Change the Python contract and tracked JSON together when changing a stable requirement; the
-existing equality test guards against divergence. Review the contract version and migration
-notes for compatibility changes. The docs include the JSON directly, so required paths and
+Update `configs/contracts/public_output_contract.json` when changing a stable
+requirement; `lrdbench.output_contract` loads that JSON dynamically and existing tests
+verify contract compliance. Review the contract version and migration notes for compatibility changes. The docs include the JSON directly, so required paths and
 headers should not be copied into a second manually maintained schema table.
 
 For workflow or serialization changes, run relevant runner/reporter tests, generate a smoke

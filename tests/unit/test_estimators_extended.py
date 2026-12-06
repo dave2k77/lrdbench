@@ -442,3 +442,139 @@ def test_wavelet_estimators_report_invalid_for_short_signal() -> None:
         assert not out.valid
         assert out.point is None
         assert out.failure_reason is not None
+
+
+def test_qr_dfa_vr_and_cumsum_dma_match_reference() -> None:
+    from lrdbench.estimators.temporal import (
+        _aggregation_scales,
+        _dfa_hurst,
+        _dma_hurst,
+        _variance_residual_hurst,
+    )
+
+    x = simulate_fgn(512, 0.72, np.random.default_rng(7), method="davies_harte")
+    y = np.cumsum(x - np.mean(x))
+    scales_dfa: list[int] = []
+    s = 16
+    while s <= 128:
+        scales_dfa.append(s)
+        s = int(max(s + 1, int(round(s * 1.25))))
+    ls, lf = [], []
+    for box in scales_dfa:
+        n_seg = x.size // box
+        a = np.vander(np.arange(box, dtype=float), 2, increasing=True)
+        rss = 0.0
+        for seg in range(n_seg):
+            sy = y[seg * box : (seg + 1) * box]
+            coef, *_ = np.linalg.lstsq(a, sy, rcond=None)
+            r = sy - a @ coef
+            rss += float(np.sum(r * r))
+        ls.append(np.log(box))
+        lf.append(np.log(np.sqrt(rss / (n_seg * box))))
+    ref_dfa = float(
+        np.sum((ls - np.mean(ls)) * (lf - np.mean(lf))) / np.sum((ls - np.mean(ls)) ** 2)
+    )
+    assert _dfa_hurst(x) == pytest.approx(ref_dfa, abs=1e-11)
+
+    lsm, lvm = [], []
+    for m in _aggregation_scales(512, min_scale=8, max_scale=None, scale_ratio=1.5, default_max_divisor=4):
+        nb = x.size // m
+        a2 = np.vander(np.arange(m, dtype=float), 3, increasing=True)
+        bvs = []
+        for k in range(nb):
+            seg = y[k * m : (k + 1) * m]
+            c, *_ = np.linalg.lstsq(a2, seg, rcond=None)
+            bvs.append(float(np.var(seg - a2 @ c, ddof=1)))
+        lsm.append(np.log(m))
+        lvm.append(np.log(np.mean(bvs)))
+    ref_vr = float(
+        0.5 * np.sum((lsm - np.mean(lsm)) * (lvm - np.mean(lvm))) / np.sum((lsm - np.mean(lsm)) ** 2)
+    )
+    assert _variance_residual_hurst(x, detrend_order=2) == pytest.approx(ref_vr, abs=1e-11)
+
+    scales_d: list[int] = []
+    s = 8
+    while s <= 128:
+        scales_d.append(s)
+        s = int(max(s + 1, int(round(s * 1.25))))
+    lsd, lfd = [], []
+    for w in scales_d:
+        ma = np.convolve(y, np.ones(w) / w, mode="valid")
+        z = y[w - 1 :] - ma
+        lsd.append(np.log(w))
+        lfd.append(np.log(np.sqrt(np.mean(z * z))))
+    ref_dma = float(
+        np.sum((lsd - np.mean(lsd)) * (lfd - np.mean(lfd))) / np.sum((lsd - np.mean(lsd)) ** 2)
+    )
+    assert _dma_hurst(x) == pytest.approx(ref_dma, abs=1e-11)
+
+
+def test_stage_b2_estimator_edge_cases_and_telemetry() -> None:
+    from lrdbench.estimators.discrimination import _ic_model_select_score
+    from lrdbench.estimators.spectral import _as_target_estimand
+    from lrdbench.estimators.wavelet import _wavelet_whittle_fit
+
+    reg = build_default_estimator_registry()
+    x = simulate_fgn(512, 0.7, np.random.default_rng(19), method="davies_harte")
+    rec = _record(x)
+
+    # 1. Invalid ci_method and non-bool center_increments return valid=False
+    bad_ci = reg.get("RS")(
+        EstimatorSpec("RS", "temporal", "hurst_scaling_proxy", (), True, True, parameter_schema={"ci_method": "bad"})
+    ).fit(rec)
+    assert not bad_ci.valid and "ci_method" in str(bad_ci.failure_reason)
+
+    bad_center = reg.get("GHE")(
+        EstimatorSpec(
+            "GHE",
+            "geometric",
+            "hurst_scaling_proxy",
+            (),
+            False,
+            True,
+            parameter_schema={"input_representation": "increments", "center_increments": "yes"},
+        )
+    ).fit(rec)
+    assert not bad_center.valid and bad_center.failure_reason == "center_increments_must_be_boolean"
+
+    # 2. point_runtime_seconds is stored on EstimateResult (not diagnostics) and <= runtime_seconds
+    rs_ok = reg.get("RS")(
+        EstimatorSpec("RS", "temporal", "hurst_scaling_proxy", (), True, True, parameter_schema={"n_bootstrap": 10})
+    ).fit(rec)
+    assert rs_ok.valid and rs_ok.runtime_seconds is not None
+    assert rs_ok.point_runtime_seconds is not None
+    assert "point_runtime_seconds" not in rs_ok.diagnostics
+    assert 0.0 <= rs_ok.point_runtime_seconds <= rs_ok.runtime_seconds + 1e-9
+
+    # 3. Spectral m_power and _as_target_estimand validation
+    for ename, estimand in (
+        ("GPH", "long_memory_parameter"),
+        ("Periodogram", "long_memory_parameter"),
+        ("PeriodogramBeta", "spectral_exponent_beta"),
+        ("WhittleMLE", "hurst_scaling_proxy"),
+        ("ModifiedLocalWhittle", "hurst_scaling_proxy"),
+    ):
+        r_mp = reg.get(ename)(
+            EstimatorSpec(ename, "spectral", estimand, (), False, True, parameter_schema={"m_power": 0.6})
+        ).fit(rec)
+        assert r_mp.valid, (ename, r_mp.failure_reason)
+
+    with pytest.raises(ValueError, match="unsupported target_estimand"):
+        _as_target_estimand(0.2, "timescale_tau")
+
+    # 4. WaveletWhittle 0.01 lower bound and ICModelSelect amplitude invariance
+    est_ww = reg.get("WaveletWhittle")(
+        EstimatorSpec("WaveletWhittle", "wavelet", "hurst_scaling_proxy", (), False, True, parameter_schema={"wavelet": "db2"})
+    ).fit(rec)
+    assert est_ww.diagnostics["optimization_bounds"] == (0.01, 0.994)
+    w_est, _ = _wavelet_whittle_fit(x, wavelet="db2", j_drop_high=1, j_drop_low=1)
+    assert w_est is not None and w_est >= 0.01 - 1e-12
+
+    s1 = _ic_model_select_score(x, ar_orders=(0, 1, 2), scale=4.0)
+    s2 = _ic_model_select_score(x * 1e-12, ar_orders=(0, 1, 2), scale=4.0)
+    assert s1 is not None and s2 is not None and s1 == pytest.approx(s2, abs=1e-12)
+
+    bad_width = reg.get("ThresholdHurstDiscriminator")(
+        EstimatorSpec("ThresholdHurstDiscriminator", "discrimination", "lrd_class", (), False, True, parameter_schema={"width": 0.0})
+    ).fit(rec)
+    assert not bad_width.valid and bad_width.failure_reason == "width_must_be_positive"

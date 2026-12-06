@@ -1,3 +1,5 @@
+"""Empirical and oracle preprocessing operators for nonstationary time series."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -54,22 +56,28 @@ def _latent_array(record: SeriesRecord, key: str) -> np.ndarray:
 
 
 class RollingZScorePreprocessing(BasePreprocessing):
+    """Empirical rolling-window mean/standard-deviation normalisation."""
+
     VERSION = "0.2.0"
 
     @property
     def name(self) -> str:
+        """Registry identifier for rolling z-score preprocessing."""
         return "rolling_zscore"
 
     @property
     def family(self) -> str:
+        """Correction family (``'empirical_variance'``)."""
         return "empirical_variance"
 
     @property
     def kind(self) -> str:
+        """Operator kind (``'empirical'``)."""
         return "empirical"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -81,6 +89,18 @@ class RollingZScorePreprocessing(BasePreprocessing):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Normalise ``record.values`` by local rolling mean and standard deviation.
+
+        Args:
+            record: Input :class:`SeriesRecord`.
+            params: Operator parameters (``window``, ``eps``, ``center``).
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance.
+            new_record_id: Identifier assigned to the corrected record.
+
+        Returns:
+            Corrected :class:`SeriesRecord`.
+        """
         _ = seed
         x = np.asarray(record.values, dtype=float)
         window = int(params.get("window", 128))
@@ -106,22 +126,28 @@ class RollingZScorePreprocessing(BasePreprocessing):
 
 
 class PolynomialDetrendPreprocessing(BasePreprocessing):
+    """Empirical global polynomial detrending and variance standardisation."""
+
     VERSION = "0.1.0"
 
     @property
     def name(self) -> str:
+        """Registry identifier for polynomial detrending."""
         return "polynomial_detrend"
 
     @property
     def family(self) -> str:
+        """Correction family (``'empirical_trend'``)."""
         return "empirical_trend"
 
     @property
     def kind(self) -> str:
+        """Operator kind (``'empirical'``)."""
         return "empirical"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -133,6 +159,21 @@ class PolynomialDetrendPreprocessing(BasePreprocessing):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Subtract a global degree-``order`` polynomial fit from ``record.values``.
+
+        Args:
+            record: Input :class:`SeriesRecord`.
+            params: Operator parameters containing non-negative integer ``order``.
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance.
+            new_record_id: Identifier assigned to the corrected record.
+
+        Returns:
+            Detrended and standardised :class:`SeriesRecord`.
+
+        Raises:
+            ValueError: If ``order < 0``.
+        """
         _ = seed
         x = np.asarray(record.values, dtype=float)
         order = int(params.get("order", 1))
@@ -158,22 +199,28 @@ class PolynomialDetrendPreprocessing(BasePreprocessing):
 
 
 class OracleGainPreprocessing(BasePreprocessing):
+    """Simulation oracle inverting latent time-varying multiplicative gain modulation."""
+
     VERSION = "0.2.0"
 
     @property
     def name(self) -> str:
+        """Registry identifier for oracle gain demodulation."""
         return "oracle_gain"
 
     @property
     def family(self) -> str:
+        """Correction family (``'oracle_gain'``)."""
         return "oracle_gain"
 
     @property
     def kind(self) -> str:
+        """Operator kind (``'oracle'``)."""
         return "oracle"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -185,6 +232,18 @@ class OracleGainPreprocessing(BasePreprocessing):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Divide out the stored latent ``gain`` envelope prior to restandardisation.
+
+        Args:
+            record: Input :class:`SeriesRecord` exposing ``latent_components['gain']``.
+            params: Operator parameters (optional ``eps`` denominator guard).
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance.
+            new_record_id: Identifier assigned to the oracle-corrected record.
+
+        Returns:
+            Gain-demodulated :class:`SeriesRecord`.
+        """
         _ = seed
         eps = float(params.get("eps", 1e-8))
         gain = _latent_array(record, "gain")
@@ -214,22 +273,28 @@ class OracleGainPreprocessing(BasePreprocessing):
 
 
 class OracleDriftPreprocessing(BasePreprocessing):
+    """Simulation oracle subtracting the known latent additive drift component."""
+
     VERSION = "0.1.0"
 
     @property
     def name(self) -> str:
+        """Registry identifier for oracle drift subtraction."""
         return "oracle_drift"
 
     @property
     def family(self) -> str:
+        """Correction family (``'oracle_drift'``)."""
         return "oracle_drift"
 
     @property
     def kind(self) -> str:
+        """Operator kind (``'oracle'``)."""
         return "oracle"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -241,6 +306,18 @@ class OracleDriftPreprocessing(BasePreprocessing):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Subtract ``latent_components['observed_drift']`` from ``record.values``.
+
+        Args:
+            record: Input :class:`SeriesRecord` carrying ``observed_drift``.
+            params: Operator parameter mapping.
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance.
+            new_record_id: Identifier assigned to the oracle-corrected record.
+
+        Returns:
+            Drift-subtracted :class:`SeriesRecord`.
+        """
         _ = seed
         drift = _latent_array(record, "observed_drift")
         corrected = standardize(np.asarray(record.values, dtype=float) - drift)
@@ -260,22 +337,28 @@ class OracleDriftPreprocessing(BasePreprocessing):
 
 
 class OracleStateZScorePreprocessing(BasePreprocessing):
+    """Simulation oracle applying state-conditioned z-scoring across latent regimes."""
+
     VERSION = "0.1.0"
 
     @property
     def name(self) -> str:
+        """Registry identifier for oracle state-wise standardisation."""
         return "oracle_state_zscore"
 
     @property
     def family(self) -> str:
+        """Correction family (``'oracle_state'``)."""
         return "oracle_state"
 
     @property
     def kind(self) -> str:
+        """Operator kind (``'oracle'``)."""
         return "oracle"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -287,6 +370,18 @@ class OracleStateZScorePreprocessing(BasePreprocessing):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Standardise samples within discrete or quantile-binned latent states.
+
+        Args:
+            record: Input :class:`SeriesRecord` carrying ``latent_components['state']``.
+            params: Operator parameters (optional integer ``bins`` count).
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance.
+            new_record_id: Identifier assigned to the oracle-corrected record.
+
+        Returns:
+            State-normalised :class:`SeriesRecord`.
+        """
         _ = seed
         state = _latent_array(record, "state")
         x = np.asarray(record.values, dtype=float)

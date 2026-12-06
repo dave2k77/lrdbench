@@ -1,3 +1,5 @@
+"""Random symmetric impulse-outlier contamination operator."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -11,18 +13,23 @@ from lrdbench.schema import SeriesRecord
 
 
 class OutliersContamination(BaseContamination):
+    """Inject sparse bipolar additive spikes scaled by clean signal dispersion."""
+
     VERSION = "0.2.0"
 
     @property
     def name(self) -> str:
+        """Registry identifier for impulsive outlier contamination."""
         return "outliers"
 
     @property
     def family(self) -> str:
+        """Broad contamination family (``'impulsive'``)."""
         return "impulsive"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -34,6 +41,21 @@ class OutliersContamination(BaseContamination):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Add symmetric impulse outliers to randomly selected samples.
+
+        Args:
+            record: Clean input :class:`SeriesRecord`.
+            params: Operator parameters containing ``rate`` in ``[0, 1]`` and ``amplitude``.
+            seed: Deterministic RNG seed for spike indices and signs.
+            manifest_id: Manifest identifier for provenance tracking.
+            new_record_id: Identifier assigned to the contaminated record.
+
+        Returns:
+            Contaminated :class:`SeriesRecord`.
+
+        Raises:
+            ValueError: If ``rate`` lies outside ``[0, 1]`` or ``amplitude`` is non-finite.
+        """
         x = np.asarray(record.values, dtype=float)
         n = x.size
         rate = float(params["rate"])

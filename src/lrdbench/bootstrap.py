@@ -1,3 +1,5 @@
+"""Circular block bootstrap resampling and percentile/basic confidence interval helpers."""
+
 from __future__ import annotations
 
 import warnings
@@ -25,12 +27,10 @@ def circular_block_resample(x: np.ndarray, rng: np.random.Generator, block_len: 
     if n == 0:
         return x
     bl = max(1, min(block_len, n))
-    out: list[float] = []
-    while len(out) < n:
-        start = int(rng.integers(0, n))
-        for j in range(bl):
-            out.append(float(x[(start + j) % n]))
-    return np.asarray(out[:n], dtype=np.float64)
+    n_blocks = (n + bl - 1) // bl
+    starts = rng.integers(0, n, size=n_blocks)
+    idx = (starts[:, None] + np.arange(bl)[None, :]).ravel()[:n] % n
+    return np.asarray(x[idx], dtype=np.float64)
 
 
 def bootstrap_statistic_distribution(
@@ -56,9 +56,14 @@ def bootstrap_statistic_distribution(
         n_boot: Nonnegative number of bootstrap replicates; zero disables resampling.
         block_len: Block length in samples. A common pragmatic default is
             ``max(4, n // 10)``.
+        diagnostics: Optional mutable mapping populated in place with attempt,
+            used, invalid, failed, and failure-reason counts.
 
     Returns:
-        1-D array of finite bootstrap replicates.
+        1-D ``float64`` array of finite bootstrap replicates.
+
+    Raises:
+        ValueError: If ``n_boot`` is negative.
     """
     if n_boot < 0:
         raise ValueError("n_boot must be nonnegative")
@@ -134,7 +139,18 @@ def symmetric_percentile_cis(
 def basic_bootstrap_cis(
     samples: np.ndarray, point: float, alphas: tuple[float, ...]
 ) -> tuple[tuple[float, float, float], ...]:
-    """Basic (reverse-percentile / pivotal) bootstrap CIs: ``[2*point - q_hi, 2*point - q_lo]``."""
+    """Compute basic (reverse-percentile / pivotal) bootstrap confidence intervals.
+
+    Uses ``[2 * point - q_hi, 2 * point - q_lo]`` for each nominal coverage level.
+
+    Args:
+        samples: 1-D array of finite bootstrap replicates.
+        point: Finite full-sample point estimate.
+        alphas: Nominal coverage levels in ``(0, 1)``.
+
+    Returns:
+        Tuple of ``(alpha, lower, upper)`` intervals for finite inputs and valid alphas.
+    """
     if samples.size == 0 or not np.isfinite(point):
         return ()
     out: list[tuple[float, float, float]] = []

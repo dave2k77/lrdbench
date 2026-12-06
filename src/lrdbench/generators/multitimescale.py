@@ -1,3 +1,5 @@
+"""Short-memory multi-timescale AR(1) superposition null generator."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -27,10 +29,12 @@ class MultiTimescaleGenerator(BaseGenerator):
 
     @property
     def family(self) -> str:
+        """Generator family key (``'multi_timescale'``)."""
         return "multi_timescale"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return "0.1.0"
 
     def generate(
@@ -41,6 +45,18 @@ class MultiTimescaleGenerator(BaseGenerator):
         seed: int | None,
         manifest_id: str | None,
     ) -> SeriesRecord:
+        """Generate an apparent-LRD short-memory null series with ``H = 0.5``.
+
+        Args:
+            record_id: Deterministic record identifier.
+            params: Generator parameters (``n``, optional ``n_components``, ``tau_min``,
+                ``tau_max``, ``beta_target``, ``sigma``, ``burnin``).
+            seed: Deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+
+        Returns:
+            Populated :class:`SeriesRecord` with ``lrd_class = 0.0``.
+        """
         n = int(params["n"])
         n_components = int(params.get("n_components", 8))
         tau_min = float(params.get("tau_min", 1.5))

@@ -1,32 +1,65 @@
+"""Manifest semantic validation and truth/metric admissibility guards."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, SupportsFloat, cast
 
 from lrdbench.enums import BenchmarkMode
+from lrdbench.manifest import (
+    estimator_spec_from_mapping,
+    leaderboard_spec_from_mapping,
+    report_spec_from_mapping,
+)
 from lrdbench.schema import (
     BenchmarkManifest,
     EstimatorSpec,
-    LeaderboardSpec,
     MetricSpec,
     SeriesRecord,
     TruthSpec,
 )
 
+__all__ = [
+    "ManifestValidationError",
+    "estimator_spec_from_mapping",
+    "leaderboard_spec_from_mapping",
+    "report_spec_from_mapping",
+    "truth_for",
+    "validate_manifest",
+    "validate_metric_admissibility",
+    "validate_ratio_uncertainty",
+    "validate_truth_compatibility",
+]
+
 
 class ManifestValidationError(ValueError):
-    pass
+    """Raised when a benchmark manifest or metric pairing violates contract rules."""
 
 
 _DATA_DRIVEN_ESTIMATOR_NAMES = frozenset({"MLRandomForest", "MLSVR", "MLCNN", "MLLSTM"})
+_ML_TRAINING_ALLOWED_KEYS = frozenset(
+    {
+        "enabled",
+        "target_estimand",
+        "source",
+        "contamination",
+        "validation_fraction",
+    }
+)
 
 
 def _validate_execution_block(spec: Mapping[str, Any] | None) -> None:
     ex = dict(spec or {})
-    allowed = frozenset({"max_workers", "estimate_cache_dir", "cache_read", "cache_write"})
+    allowed = frozenset(
+        {"max_workers", "executor", "estimate_cache_dir", "cache_read", "cache_write"}
+    )
     bad = set(ex) - allowed
     if bad:
         raise ManifestValidationError(f"unknown execution block keys: {sorted(bad)}")
+    if "executor" in ex:
+        raw_ex = ex["executor"]
+        if not isinstance(raw_ex, str) or raw_ex not in {"thread", "process"}:
+            raise ManifestValidationError("execution.executor must be 'thread' or 'process'")
     if "max_workers" in ex:
         mw = ex["max_workers"]
         if isinstance(mw, bool):
@@ -54,7 +87,16 @@ def _validate_execution_block(spec: Mapping[str, Any] | None) -> None:
 
 
 def validate_ratio_uncertainty(metric_names: set[str], spec: Mapping[str, Any]) -> None:
-    """Reject ratio resampling by the existing scalar-mean bootstrap engine."""
+    """Reject ratio resampling by the existing scalar-mean bootstrap engine.
+
+    Args:
+        metric_names: Declared metric names in the manifest.
+        spec: Parsed ``uncertainty`` configuration mapping.
+
+    Raises:
+        ManifestValidationError: If ``paired_mae_ratio`` would be bootstrapped
+            independently as a scalar mean.
+    """
     if "paired_mae_ratio" not in metric_names or not spec or spec.get("enabled") is False:
         return
     metrics = set(spec.get("metrics", ()))
@@ -179,20 +221,11 @@ def _validate_ml_training_block(
         e for e in estimators if _estimator_base_name(e) in _DATA_DRIVEN_ESTIMATOR_NAMES
     )
     ml = dict(spec or {})
+    if ml:
+        bad = set(ml) - _ML_TRAINING_ALLOWED_KEYS
+        if bad:
+            raise ManifestValidationError(f"unknown ml_training block keys: {sorted(bad)}")
     if not ml_estimators:
-        if ml:
-            allowed = frozenset(
-                {
-                    "enabled",
-                    "target_estimand",
-                    "source",
-                    "contamination",
-                    "validation_fraction",
-                }
-            )
-            bad = set(ml) - allowed
-            if bad:
-                raise ManifestValidationError(f"unknown ml_training block keys: {sorted(bad)}")
         return
 
     model_paths_present = all(
@@ -208,19 +241,6 @@ def _validate_ml_training_block(
         raise ManifestValidationError(
             "data-driven estimators require ml_training.enabled=true or explicit params.model_path"
         )
-
-    allowed = frozenset(
-        {
-            "enabled",
-            "target_estimand",
-            "source",
-            "contamination",
-            "validation_fraction",
-        }
-    )
-    bad = set(ml) - allowed
-    if bad:
-        raise ManifestValidationError(f"unknown ml_training block keys: {sorted(bad)}")
     if "enabled" in ml and not isinstance(ml["enabled"], bool):
         raise ManifestValidationError("ml_training.enabled must be a boolean")
     if not bool(ml.get("enabled", False)) and not model_paths_present:
@@ -268,6 +288,13 @@ def truth_for(record: SeriesRecord, estimand: str) -> TruthSpec | None:
     A record may carry ground truth for several estimands (e.g. Hurst, spectral
     exponent, timescale) defined on the same realisation; each estimator is
     scored against the truth for its own ``target_estimand``.
+
+    Args:
+        record: Series record whose declared truths are queried.
+        estimand: Canonical estimand identifier.
+
+    Returns:
+        Matching :class:`TruthSpec`, or ``None`` if no truth targets ``estimand``.
     """
     if record.truth is not None and record.truth.target_estimand == estimand:
         return record.truth
@@ -278,6 +305,16 @@ def truth_for(record: SeriesRecord, estimand: str) -> TruthSpec | None:
 
 
 def validate_truth_compatibility(estimator_spec: EstimatorSpec, record: SeriesRecord) -> None:
+    """Ensure ``record`` provides a truth matching ``estimator_spec.target_estimand``.
+
+    Args:
+        estimator_spec: Estimator specification declaring ``target_estimand``.
+        record: Series record carrying primary or companion ground truths.
+
+    Raises:
+        ManifestValidationError: If ``record`` declares truths none of which match
+            ``estimator_spec.target_estimand``.
+    """
     if record.truth is None and not record.additional_truths:
         return
     if truth_for(record, estimator_spec.target_estimand) is None:
@@ -294,6 +331,17 @@ def validate_metric_admissibility(
     mode: BenchmarkMode,
     record: SeriesRecord | None = None,
 ) -> None:
+    """Verify that a metric is legal in ``mode`` and supported by ``record``.
+
+    Args:
+        metric_spec: Metric definition to validate.
+        mode: Active benchmark evaluation mode.
+        record: Optional record checked when ``metric_spec.requires_truth`` is true.
+
+    Raises:
+        ManifestValidationError: If ``metric_spec`` is disallowed in ``mode`` or
+            requires ground truth that is missing on ``record``.
+    """
     if mode not in metric_spec.admissible_modes:
         raise ManifestValidationError(
             f"metric {metric_spec.name!r} is not admissible in mode {mode.value!r}"
@@ -340,11 +388,48 @@ def _observational_record_id(
 ) -> str:
     raw_record_id = block.get("record_id")
     if raw_record_id is not None:
-        return _validate_non_empty_string(raw_record_id, field="record_id", index=index)
+        rid = _validate_non_empty_string(raw_record_id, field="record_id", index=index)
+        if "/" in rid or "\\" in rid or ".." in rid or rid in {".", ".."}:
+            raise ManifestValidationError(
+                f"observational source.series[{index}].record_id must not contain path separators or '..'"
+            )
+        return rid
     if source_type == "csv_series_index":
         path = _validate_non_empty_string(block.get("path"), field="path", index=index)
         return path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].rsplit(".", 1)[0]
     return f"{manifest_id}_inline_{index}"
+
+
+def _validate_synthetic_source(manifest: BenchmarkManifest) -> None:
+    src = manifest.source_spec
+    if src.get("type") != "generator_grid":
+        return
+    generators = src.get("generators")
+    if not isinstance(generators, list):
+        raise ManifestValidationError("synthetic source.generators must be a list")
+    for i, block in enumerate(generators):
+        if not isinstance(block, Mapping):
+            raise ManifestValidationError(f"synthetic source.generators[{i}] must be a mapping")
+        if not isinstance(block.get("family"), str) or not block["family"].strip():
+            raise ManifestValidationError(
+                f"synthetic source.generators[{i}].family must be a non-empty string"
+            )
+        if "replicates" in block:
+            reps = block["replicates"]
+            if isinstance(reps, bool):
+                raise ManifestValidationError(
+                    f"synthetic source.generators[{i}].replicates must be an integer >= 1"
+                )
+            try:
+                reps_i = int(reps)
+            except (TypeError, ValueError) as exc:
+                raise ManifestValidationError(
+                    f"synthetic source.generators[{i}].replicates must be an integer >= 1"
+                ) from exc
+            if reps_i < 1:
+                raise ManifestValidationError(
+                    f"synthetic source.generators[{i}].replicates must be an integer >= 1"
+                )
 
 
 def _validate_observational_source(manifest: BenchmarkManifest) -> None:
@@ -384,19 +469,32 @@ def _validate_observational_source(manifest: BenchmarkManifest) -> None:
                 _validate_non_empty_string(block.get("value_column"), field="value_column", index=i)
             if "time_column" in block:
                 _validate_non_empty_string(block.get("time_column"), field="time_column", index=i)
-            if "missing_policy" in block:
-                policy = _validate_non_empty_string(
-                    block.get("missing_policy"), field="missing_policy", index=i
+        elif st == "inline_table":
+            if "values" not in block:
+                raise ManifestValidationError(
+                    f"observational source.series[{i}].values is required for inline_table"
                 )
-                if policy not in {"drop", "error"}:
-                    raise ManifestValidationError(
-                        "observational source.series"
-                        f"[{i}].missing_policy must be one of ['drop', 'error']"
-                    )
-        elif st == "inline_table" and "values" not in block:
-            raise ManifestValidationError(
-                f"observational source.series[{i}].values is required for inline_table"
+            if (
+                "time_axis" in block
+                and block["time_axis"] is not None
+                and (
+                    not isinstance(block["time_axis"], list)
+                    or isinstance(block["values"], list)
+                    and len(block["time_axis"]) != len(block["values"])
+                )
+            ):
+                raise ManifestValidationError(
+                    f"observational source.series[{i}].time_axis must match values length"
+                )
+        if "missing_policy" in block:
+            policy = _validate_non_empty_string(
+                block.get("missing_policy"), field="missing_policy", index=i
             )
+            if policy not in {"drop", "error"}:
+                raise ManifestValidationError(
+                    "observational source.series"
+                    f"[{i}].missing_policy must be one of ['drop', 'error']"
+                )
 
         _validate_optional_positive_float(
             block.get("sampling_rate"), field="sampling_rate", index=i
@@ -408,6 +506,16 @@ def _validate_observational_source(manifest: BenchmarkManifest) -> None:
 
 
 def validate_manifest(manifest: BenchmarkManifest, *, strict_unknown_keys: bool = True) -> None:
+    """Run all structural and semantic checks on ``manifest``.
+
+    Args:
+        manifest: Parsed benchmark manifest object.
+        strict_unknown_keys: Reject unknown top-level YAML keys when ``True``.
+
+    Raises:
+        ManifestValidationError: On any structural, mode, estimand, source,
+            metric, uncertainty, execution, or leaderboard violation.
+    """
     data = manifest.raw_yaml or {}
     if strict_unknown_keys:
         allowed = {
@@ -462,6 +570,8 @@ def validate_manifest(manifest: BenchmarkManifest, *, strict_unknown_keys: bool 
     # MV4
     if manifest.mode is BenchmarkMode.OBSERVATIONAL:
         _validate_observational_source(manifest)
+    else:
+        _validate_synthetic_source(manifest)
 
     # MV5
     for e in manifest.estimator_specs:
@@ -479,6 +589,15 @@ def validate_manifest(manifest: BenchmarkManifest, *, strict_unknown_keys: bool 
 
     # MV6
     metric_names = {x.name for x in manifest.metric_specs}
+    if manifest.preprocessing_spec.get("include_raw") is False:
+        if manifest.mode is BenchmarkMode.STRESS_TEST:
+            raise ManifestValidationError(
+                "preprocessing.include_raw=false is invalid in stress_test mode because clean pair denominators would be dropped"
+            )
+        if metric_names & {"correction_drift", "correction_degradation_ratio", "oracle_gap"}:
+            raise ManifestValidationError(
+                "preprocessing.include_raw=false cannot be combined with correction pair metrics"
+            )
     validate_ratio_uncertainty(metric_names, manifest.uncertainty_spec)
     if "coverage_error" in metric_names and "coverage" not in metric_names:
         raise ManifestValidationError(
@@ -539,56 +658,3 @@ def validate_manifest(manifest: BenchmarkManifest, *, strict_unknown_keys: bool 
                 raise ManifestValidationError(
                     f"leaderboard component {comp!r} is not declared in metrics block"
                 )
-
-
-def estimator_spec_from_mapping(m: Mapping[str, Any]) -> EstimatorSpec:
-    assumptions_raw = m.get("assumptions", ())
-    if isinstance(assumptions_raw, str):
-        assumptions: tuple[str, ...] = (assumptions_raw,)
-    else:
-        assumptions = tuple(str(x) for x in assumptions_raw)
-    cites_raw = m.get("reference_citations", ())
-    cites = tuple(str(x) for x in cites_raw) if cites_raw else ()
-    return EstimatorSpec(
-        name=str(m["name"]),
-        family=str(m.get("family", "unknown")),
-        target_estimand=str(m["target_estimand"]),
-        assumptions=assumptions,
-        supports_ci=bool(m.get("supports_ci", False)),
-        supports_diagnostics=bool(m.get("supports_diagnostics", False)),
-        input_requirements=dict(m.get("input_requirements", {})),
-        parameter_schema=dict(m.get("params", {})),
-        reference_citations=cites,
-        version=m.get("version"),
-    )
-
-
-def leaderboard_spec_from_mapping(m: Mapping[str, Any]) -> LeaderboardSpec:
-    weights = {str(k): float(v) for k, v in m["weights"].items()}
-    return LeaderboardSpec(
-        mode=BenchmarkMode(str(m["mode"])),
-        component_metrics=tuple(str(x) for x in m["component_metrics"]),
-        weights=weights,
-        ranking_rule=str(m.get("ranking_rule", "weighted_rank")),
-        tie_break_rule=str(m.get("tie_break_rule", "best_primary_metric")),
-        name=str(m["name"]) if m.get("name") is not None else None,
-    )
-
-
-def report_spec_from_mapping(m: Mapping[str, Any]) -> Any:
-    from lrdbench.schema import ReportSpec
-
-    lbs_raw = m.get("leaderboards", [])
-    lbs = tuple(leaderboard_spec_from_mapping(x) for x in lbs_raw)
-    return ReportSpec(
-        formats=tuple(str(x) for x in m.get("formats", ("html", "csv"))),
-        leaderboards=lbs,
-        figure_set=tuple(str(x) for x in m.get("figure_set", ())),
-        table_set=tuple(str(x) for x in m.get("table_set", ())),
-        include_raw_exports=bool(m.get("include_raw_exports", True)),
-        include_provenance=bool(m.get("include_provenance", True)),
-        include_environment=bool(m.get("include_environment", True)),
-        export_root=str(m.get("export_root", "reports")),
-        naming_policy=str(m.get("naming_policy", "deterministic")),
-        compression_policy=m.get("compression_policy"),
-    )

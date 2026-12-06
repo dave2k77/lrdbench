@@ -1,3 +1,5 @@
+"""Deterministic polynomial trend contamination operator."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -11,18 +13,23 @@ from lrdbench.schema import SeriesRecord
 
 
 class PolynomialTrendContamination(BaseContamination):
+    """Superimpose a centred standardised polynomial drift onto a series."""
+
     VERSION = "0.1.0"
 
     @property
     def name(self) -> str:
+        """Registry identifier for polynomial trend contamination."""
         return "polynomial_trend"
 
     @property
     def family(self) -> str:
+        """Broad contamination family (``'trend'``)."""
         return "trend"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -34,6 +41,21 @@ class PolynomialTrendContamination(BaseContamination):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Add a standardised polynomial trend of degree ``order`` to ``record.values``.
+
+        Args:
+            record: Clean input :class:`SeriesRecord`.
+            params: Operator parameters (integer ``order >= 1`` and finite ``strength``).
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance tracking.
+            new_record_id: Identifier assigned to the contaminated record.
+
+        Returns:
+            Contaminated :class:`SeriesRecord`.
+
+        Raises:
+            ValueError: If ``order`` is invalid/boolean or ``strength`` is non-finite.
+        """
         _ = seed
         x = np.asarray(record.values, dtype=float)
         n = x.size

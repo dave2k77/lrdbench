@@ -1,3 +1,5 @@
+"""Empirical and oracle nonstationary preprocessing/correction operators."""
+
 from lrdbench.preprocessing.nonstationary import (
     OracleDriftPreprocessing,
     OracleGainPreprocessing,

@@ -1,3 +1,5 @@
+"""Fractional Gaussian noise (fGn) synthetic generator with multi-estimand truths."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -13,13 +15,17 @@ from lrdbench.schema import ProvenanceRecord, SeriesRecord, TruthSpec
 
 
 class FGNGenerator(BaseGenerator):
+    """Benchmark generator for stationary fractional Gaussian noise increments."""
+
     @property
     def family(self) -> str:
+        """Generator family key (``'fGn'``)."""
         return "fGn"
 
     @property
     def version(self) -> str:
-        return "0.2.0"
+        """Implementation version string."""
+        return "0.3.0"
 
     def generate(
         self,
@@ -29,11 +35,23 @@ class FGNGenerator(BaseGenerator):
         seed: int | None,
         manifest_id: str | None,
     ) -> SeriesRecord:
+        """Generate an fGn series with primary Hurst and companion spectral/class truths.
+
+        Args:
+            record_id: Deterministic record identifier.
+            params: Generator parameters (``n``, ``H``, optional ``sigma``, ``method``).
+            seed: Deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+
+        Returns:
+            Populated :class:`SeriesRecord`.
+        """
         n = int(params["n"])
         hurst = float(params["H"])
         sigma = float(params.get("sigma", 1.0))
+        method = str(params.get("method", "davies_harte"))
         rng = np.random.default_rng(seed)
-        x = simulate_fgn(n, hurst, rng, sigma=sigma)
+        x = simulate_fgn(n, hurst, rng, sigma=sigma, method=method)
         truth = TruthSpec(
             process_family=self.family,
             generating_params=dict(params),
@@ -82,8 +100,8 @@ class FGNGenerator(BaseGenerator):
             "n": n,
             "H": hurst,
             "sigma": sigma,
-            "simulation_method": "toeplitz_cholesky",
-            "covariance_diagonal_jitter": GAUSSIAN_COVARIANCE_JITTER,
+            "simulation_method": method,
+            "covariance_diagonal_jitter": GAUSSIAN_COVARIANCE_JITTER if method == "cholesky" else 0.0,
             "sigma_interpretation": "increment_standard_deviation_before_jitter",
         }
         return SeriesRecord(

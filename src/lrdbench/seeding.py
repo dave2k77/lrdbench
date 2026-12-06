@@ -6,6 +6,8 @@ import json
 import math
 from collections.abc import Mapping
 
+import numpy as np
+
 SEED_DERIVATION_VERSION = 3
 
 
@@ -30,6 +32,12 @@ def canonical_parameter_items(params: Mapping[str, object]) -> list[tuple[str, o
 
     Parent IDs also enter descendant seed hashes, so sorting only the outer
     parameter mapping would leave child streams sensitive to nested key order.
+
+    Args:
+        params: Mapping of parameter names to JSON-compatible values.
+
+    Returns:
+        Sorted list of ``(key, ordered_value)`` pairs.
     """
     return [(key, _ordered_value(value)) for key, value in _mapping_items(params)]
 
@@ -38,14 +46,15 @@ def _seed_token(value: object) -> object:
     """Encode supported values without losing scalar or sequence type information."""
     if value is None:
         return ["null"]
-    if type(value) is bool:
-        return ["bool", value]
-    if type(value) is int:
-        return ["int", str(value)]
-    if type(value) is float:
-        if not math.isfinite(value):
+    if type(value) is bool or isinstance(value, np.bool_):
+        return ["bool", bool(value)]
+    if type(value) is int or isinstance(value, np.integer):
+        return ["int", str(int(value))]
+    if type(value) is float or isinstance(value, np.floating):
+        fval = float(value)
+        if not math.isfinite(fval):
             raise ValueError("seed values must be finite")
-        return ["float", value.hex()]
+        return ["float", fval.hex()]
     if type(value) is str:
         return ["str", value]
     if isinstance(value, Mapping):
@@ -61,11 +70,24 @@ def derive_seed(global_seed: int, *parts: object) -> int:
     Mapping order is ignored recursively; sequence order and scalar types remain
     significant. Policy 3 deliberately changes streams from earlier repr hashes.
     Unsupported objects are rejected rather than hashed through unstable reprs.
+
+    Args:
+        global_seed: Base benchmark seed (integer or NumPy integer, not bool).
+        *parts: Additional canonical context values hashed into the derived seed.
+
+    Returns:
+        Deterministic non-negative 31-bit integer seed.
+
+    Raises:
+        TypeError: If ``global_seed`` is not an integer or any part has an
+            unsupported type.
+        ValueError: If any numeric part is non-finite.
     """
-    if type(global_seed) is not int:
+    if type(global_seed) is bool or not isinstance(global_seed, (int, np.integer)):
         raise TypeError("global_seed must be an integer")
+    seed_int = int(global_seed)
     payload = json.dumps(
-        ["lrdbench-seed", SEED_DERIVATION_VERSION, _seed_token((global_seed, *parts))],
+        ["lrdbench-seed", SEED_DERIVATION_VERSION, _seed_token((seed_int, *parts))],
         separators=(",", ":"),
         ensure_ascii=True,
         allow_nan=False,

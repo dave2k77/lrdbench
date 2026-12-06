@@ -1,6 +1,9 @@
+"""Numerical simulation kernels and autocovariance routines for Gaussian and multifractal processes."""
+
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
 from numpy.linalg import cholesky
@@ -25,6 +28,8 @@ def _davies_harte_from_autocovariance(
     n = int(gamma_ext.size) - 1
     if n < 2:
         raise ValueError("n must be at least 2 for Davies-Harte simulation")
+    # Build length-2n symmetric circulant first row [gamma_0..gamma_{n-1}, gamma_n,
+    # gamma_{n-1}..gamma_1] so rfft computes real eigenvalues C_k >= 0.
     circulant_row = np.concatenate((gamma_ext[:-1], gamma_ext[-1:0:-1]))
     eigenvalues = np.fft.rfft(circulant_row).real
     tol = -1e-11 * max(float(gamma_ext[0]), 1.0)
@@ -33,6 +38,7 @@ def _davies_harte_from_autocovariance(
     eigenvalues = np.maximum(eigenvalues, 0.0)
     m = 2 * n
     spectrum = np.empty(n + 1, dtype=np.complex128)
+    # Match Davis-Harte Hermitian complex-Gaussian scaling under unnormalised FFT/IRFFT.
     spectrum[0] = np.sqrt(eigenvalues[0] * m) * rng.standard_normal()
     spectrum[n] = np.sqrt(eigenvalues[n] * m) * rng.standard_normal()
     if n > 1:
@@ -51,6 +57,20 @@ def _validate_gaussian_parameters(n: int, sigma: float) -> None:
 
 
 def fgn_autocovariance(hurst: float, n: int) -> np.ndarray:
+    """Exact fractional Gaussian noise autocovariance at lags ``0..n-1`` for unit variance.
+
+    Uses ``gamma(k) = 0.5 * (|k+1|^{2H} - 2|k|^{2H} + |k-1|^{2H})``.
+
+    Args:
+        hurst: Self-similarity Hurst parameter in ``(0, 1)``.
+        n: Number of lags to return (``n >= 0``).
+
+    Returns:
+        1-D ``float64`` autocovariance array of length ``n``.
+
+    Raises:
+        ValueError: If ``hurst`` lies outside ``(0, 1)``.
+    """
     if not 0.0 < hurst < 1.0:
         raise ValueError("H must lie in (0, 1)")
     k = np.arange(n, dtype=np.float64)
@@ -68,11 +88,42 @@ def simulate_fgn(
     rng: np.random.Generator,
     *,
     sigma: float = 1.0,
+    method: str = "davies_harte",
 ) -> np.ndarray:
-    """Gaussian fGn via Toeplitz Cholesky, with declared 1e-10 diagonal jitter."""
+    """Gaussian fractional Gaussian noise (fGn) increments.
+
+    ``method="davies_harte"`` (default) samples the exact stationary Gaussian fGn
+    covariance via FFT circulant embedding in O(n log n) time (falling back to
+    jittered Cholesky only if a non-PD circulant eigenvalue occurs). ``method="cholesky"``
+    uses the explicit O(n^3) Toeplitz Cholesky factor with declared ``1e-10`` jitter.
+
+    Args:
+        n: Output series length (``n >= 2``).
+        hurst: Hurst exponent in ``(0, 1)``.
+        rng: NumPy random generator instance.
+        sigma: Marginal increment standard deviation (> 0).
+        method: Simulation method (``'davies_harte'`` or ``'cholesky'``).
+
+    Returns:
+        1-D array of ``n`` fGn increments.
+
+    Raises:
+        ValueError: If ``n < 2``, ``sigma <= 0``, ``hurst`` is out of range, or
+            ``method`` is unrecognised.
+    """
     _validate_gaussian_parameters(n, sigma)
     if n < 2:
         raise ValueError("n must be at least 2 for fGn")
+    if method == "davies_harte":
+        g_ext = fgn_autocovariance(hurst, n + 1)
+        sample = _davies_harte_from_autocovariance(g_ext, rng)
+        if sample is not None:
+            return np.asarray(float(sigma) * sample, dtype=float)
+        lags = np.abs(np.arange(n)[:, None] - np.arange(n)[None, :])
+        cov = g_ext[:n][lags] + np.eye(n) * GAUSSIAN_COVARIANCE_JITTER
+        return np.asarray(float(sigma) * (cholesky(cov) @ rng.standard_normal(n)), dtype=float)
+    if method != "cholesky":
+        raise ValueError("fGn method must be davies_harte or cholesky")
     g = fgn_autocovariance(hurst, n)
     # Build symmetric Toeplitz covariance
     i = np.arange(n)
@@ -92,13 +143,46 @@ def simulate_fbm(
     rng: np.random.Generator,
     *,
     sigma: float = 1.0,
+    method: str = "davies_harte",
 ) -> np.ndarray:
-    """fBm samples B(0),...,B(n-1) with B(0)=0 via covariance of fBm on integer times."""
+    """fBm samples B(0),...,B(n-1) with B(0)=0.
+
+    ``method="davies_harte"`` (default) obtains exact fBm paths as cumulative sums of
+    O(n log n) Davies-Harte fGn increments. ``method="cholesky"`` factors the explicit
+    O(n^3) path covariance on ``1..n-1`` with declared ``1e-10`` diagonal jitter.
+
+    Args:
+        n: Total path length including ``B(0) = 0`` (``n >= 2``).
+        hurst: Self-similarity Hurst parameter in ``(0, 1)``.
+        rng: NumPy random generator instance.
+        sigma: Increment scale factor (> 0).
+        method: Simulation method (``'davies_harte'`` or ``'cholesky'``).
+
+    Returns:
+        1-D fBm sample path of length ``n`` starting at ``0.0``.
+
+    Raises:
+        ValueError: If parameters are out of domain or ``method`` is unknown.
+    """
     _validate_gaussian_parameters(n, sigma)
     if not 0.0 < hurst < 1.0:
         raise ValueError("H must lie in (0, 1)")
     if n < 2:
         raise ValueError("n must be at least 2 for fBm")
+    if method == "davies_harte":
+        m_inc = max(n - 1, 2)
+        increments = simulate_fgn(
+            m_inc,
+            hurst,
+            rng,
+            sigma=float(sigma),
+            method="davies_harte",
+        )[: n - 1]
+        path = np.zeros(n, dtype=float)
+        path[1:] = np.cumsum(increments)
+        return path
+    if method != "cholesky":
+        raise ValueError("fBm method must be davies_harte or cholesky")
     idx = np.arange(1, n, dtype=float)
     m = idx.size
     ii, jj = np.meshgrid(idx, idx, indexing="ij")
@@ -113,7 +197,18 @@ def simulate_fbm(
 
 
 def arfima_ma_coefficients(d: float, trunc: int) -> np.ndarray:
-    """MA(∞) coefficients of (1-B)^{-d} for stationary |d|<0.5."""
+    """Compute truncated MA(inf) expansion coefficients of ``(1 - B)^{-d}``.
+
+    Args:
+        d: Fractional differencing parameter in ``(-0.5, 0.5)``.
+        trunc: Maximum lag order (``trunc >= 1``).
+
+    Returns:
+        Array ``psi`` of length ``trunc + 1`` with ``psi[0] = 1.0``.
+
+    Raises:
+        ValueError: If ``trunc < 1``.
+    """
     if trunc < 1:
         raise ValueError("trunc must be positive")
     psi = np.zeros(trunc + 1, dtype=float)
@@ -131,13 +226,26 @@ def simulate_arfima_zero_d_zero(
     sigma: float = 1.0,
     method: str = "davies_harte",
 ) -> np.ndarray:
-    """ARFIMA(0,d,0), using exact Davies-Harte, exact Cholesky, or legacy truncated-MA.
+    """Simulate stationary ARFIMA(0, d, 0) series.
 
     ``sigma`` is the innovation standard deviation. ``davies_harte`` (default) samples the
     exact stationary finite-dimensional Gaussian distribution in O(n log n) time via
     circulant embedding (falling back to Cholesky only if a non-PD circulant eigenvalue
     occurs). ``cholesky`` samples the exact covariance in O(n^3) time. ``truncated_ma``
     preserves the legacy truncated causal filter approximation.
+
+    Args:
+        n: Output series length (``n >= 2``).
+        d: Fractional integration order in ``(-0.5, 0.5)``.
+        rng: NumPy random generator instance.
+        sigma: Innovation standard deviation (> 0).
+        method: Simulation scheme (``'davies_harte'``, ``'cholesky'``, or ``'truncated_ma'``).
+
+    Returns:
+        1-D ARFIMA(0, d, 0) array of length ``n``.
+
+    Raises:
+        ValueError: If parameters are out of domain or ``method`` is unknown.
     """
     _validate_gaussian_parameters(n, sigma)
     if not (-0.5 < d < 0.5):
@@ -172,6 +280,16 @@ def arfima_autocovariance(d: float, n: int) -> np.ndarray:
 
     gamma(0) = Gamma(1-2d)/Gamma(1-d)² and
     gamma(k)/gamma(k-1) = (k-1+d)/(k-d), including negative d and d=0.
+
+    Args:
+        d: Fractional differencing order in ``(-0.5, 0.5)``.
+        n: Number of lags to compute (``n >= 1``).
+
+    Returns:
+        1-D stationary autocovariance array of length ``n``.
+
+    Raises:
+        ValueError: If ``d`` is outside ``(-0.5, 0.5)`` or ``n < 1``.
     """
     if not -0.5 < d < 0.5 or n < 1:
         raise ValueError("require -0.5 < d < 0.5 and n >= 1")
@@ -196,9 +314,22 @@ def simulate_mrw(
     The implementation uses fGn innovations modulated by a correlated lognormal
     volatility field. It is intended as a reproducible benchmark generator, not
     an exact Bacry-Muzy simulation.
+
+    Args:
+        n: Output series length (``n >= 2``).
+        hurst: Baseline Hurst parameter in ``(0, 1)``.
+        rng: NumPy random generator instance.
+        sigma: Overall scale multiplier (> 0).
+        lambda2: Intermittency variance parameter (``>= 0``).
+        integral_scale: Optional log-volatility correlation cutoff length.
+
+    Returns:
+        1-D multifractal random walk increment array of length ``n``.
+
+    Raises:
+        ValueError: If parameters are out of bounds or volatility field is degenerate.
     """
-    if n < 2:
-        raise ValueError("n must be at least 2 for MRW")
+    _validate_gaussian_parameters(n, sigma)
     if not (0.0 < hurst < 1.0):
         raise ValueError("H must lie in (0, 1) for MRW")
     if lambda2 < 0.0:
@@ -214,7 +345,7 @@ def simulate_mrw(
     kernel = 1.0 / np.sqrt(np.arange(1, scale_len + 1, dtype=float))
     kernel = kernel / float(np.sqrt(np.sum(kernel * kernel)))
     white = rng.standard_normal(n + scale_len - 1)
-    field = np.convolve(white, kernel, mode="valid")[:n]
+    field = fftconvolve(white, kernel, mode="valid")[:n]
     field = field - float(np.mean(field))
     sd = float(np.std(field))
     if sd < 1e-12:
@@ -225,37 +356,24 @@ def simulate_mrw(
     return np.asarray(float(sigma) * base * np.exp(omega), dtype=float)
 
 
-def fou_continuous_autocovariance(
+@lru_cache(maxsize=256)
+def _fou_continuous_unit_autocovariance(
     n: int,
     hurst: float,
     theta: float,
-    *,
-    sigma: float = 1.0,
-    dt: float = 1.0,
+    dt: float,
 ) -> np.ndarray:
-    """Stationary continuous-time fractional Ornstein-Uhlenbeck autocovariance at lags 0..n-1.
-
-    Follows Cheridito, Kawaguchi & Maejima (2003, *Bernoulli* 9(6):1013-1034) via the
-    exact cosine transform of ``S(w) = sigma^2 * C_H * |w|^(1-2H) / (theta^2 + w^2)``.
-    For small dimensionless lag ``z = theta * tau <= 5``, uses the convergent ``1F2`` series;
-    for ``z > 5``, evaluates the non-oscillatory Cauchy principal-value Laplace contour
-    integral via Gauss-Legendre quadrature to avoid ``cosh(z)`` cancellation.
-    """
-    if n < 1:
-        raise ValueError("n must be >= 1 for fOU autocovariance")
-    if not (0.0 < hurst < 1.0):
-        raise ValueError("H must lie in (0, 1) for fOU")
-    if theta <= 0.0 or dt <= 0.0 or sigma <= 0.0:
-        raise ValueError("theta, dt, and sigma must be positive for fOU")
-
-    lags_tau = np.arange(n, dtype=float) * float(dt)
+    """Cached unit-sigma continuous-time fOU autocovariance vector of length ``n``."""
+    lags_tau = np.arange(n, dtype=float) * dt
     if abs(hurst - 0.5) < 1e-14:
-        return np.asarray((float(sigma) ** 2 / (2.0 * float(theta))) * np.exp(-float(theta) * lags_tau))
+        out = np.asarray((1.0 / (2.0 * theta)) * np.exp(-theta * lags_tau), dtype=float)
+        out.setflags(write=False)
+        return out
 
     out = np.empty(n, dtype=float)
-    z = float(theta) * lags_tau
+    z = theta * lags_tau
     gamma_2h1 = float(np.exp(gammaln(2.0 * hurst + 1.0)))
-    var0 = (float(sigma) ** 2) * gamma_2h1 / (2.0 * (float(theta) ** (2.0 * hurst)))
+    var0 = gamma_2h1 / (2.0 * (theta ** (2.0 * hurst)))
 
     small = z <= 5.0
     if np.any(small):
@@ -269,8 +387,8 @@ def fou_continuous_autocovariance(
             series = series + term
             if float(np.max(np.abs(term))) < 1e-16:
                 break
-        out[small] = (float(sigma) ** 2) * (
-            gamma_2h1 / (2.0 * (float(theta) ** (2.0 * hurst))) * np.cosh(zs)
+        out[small] = (
+            gamma_2h1 / (2.0 * (theta ** (2.0 * hurst))) * np.cosh(zs)
             - 0.5 * (ts ** (2.0 * hurst)) * series
         )
 
@@ -295,7 +413,7 @@ def fou_continuous_autocovariance(
         exp_s = np.exp(-s_nodes)[None, :]
 
         c2 = gamma_2h1 * math.sin(math.pi * hurst) / math.pi
-        theta_pow = float(theta) ** (-2.0 * hurst)
+        theta_pow = theta ** (-2.0 * hurst)
         half_ln3 = 0.5 * math.log(3.0)
         sin_pi_h = math.sin(math.pi * hurst)
         cos_pi_h = math.cos(math.pi * hurst)
@@ -316,10 +434,54 @@ def fou_continuous_autocovariance(
                 * np.exp(-2.0 * zl[:, 0])
             )
             res = (0.5 * math.pi) * theta_pow * sin_pi_h * exp_minus_z
-            out[idx] = (float(sigma) ** 2) * c2 * (res - cos_pi_h * theta_pow * (pv1 + tail_val))
+            out[idx] = c2 * (res - cos_pi_h * theta_pow * (pv1 + tail_val))
 
     out[0] = var0
+    out.setflags(write=False)
     return out
+
+
+def fou_continuous_autocovariance(
+    n: int,
+    hurst: float,
+    theta: float,
+    *,
+    sigma: float = 1.0,
+    dt: float = 1.0,
+) -> np.ndarray:
+    """Stationary continuous-time fractional Ornstein-Uhlenbeck autocovariance at lags 0..n-1.
+
+    Follows Cheridito, Kawaguchi & Maejima (2003, *Bernoulli* 9(6):1013-1034) via the
+    exact cosine transform of ``S(w) = sigma^2 * C_H * |w|^(1-2H) / (theta^2 + w^2)``.
+    For small dimensionless lag ``z = theta * tau <= 5``, uses the convergent ``1F2`` series;
+    for ``z > 5``, evaluates the non-oscillatory Cauchy principal-value Laplace contour
+    integral via Gauss-Legendre quadrature to avoid ``cosh(z)`` cancellation.
+
+    Args:
+        n: Number of lags (``n >= 1``).
+        hurst: Hurst parameter in ``(0, 1)``.
+        theta: Mean-reversion rate (> 0).
+        sigma: Diffusion scale parameter (> 0).
+        dt: Sampling time step (> 0).
+
+    Returns:
+        1-D array of autocovariances scaled by ``sigma^2`` (read-only unit curve cached
+        by ``(n, hurst, theta, dt)``).
+
+    Raises:
+        ValueError: If ``n < 1``, ``hurst`` leaves ``(0, 1)``, or ``theta/dt/sigma <= 0``.
+    """
+    if n < 1:
+        raise ValueError("n must be >= 1 for fOU autocovariance")
+    if not (0.0 < hurst < 1.0):
+        raise ValueError("H must lie in (0, 1) for fOU")
+    if not (np.isfinite(theta) and theta > 0.0 and np.isfinite(dt) and dt > 0.0 and np.isfinite(sigma) and sigma > 0.0):
+        raise ValueError("theta, dt, and sigma must be positive for fOU")
+
+    # Unit-sigma curve depends only on (n, hurst, theta, dt), so caching it shares
+    # Gauss-Legendre / 1F2 evaluations across sigma variants and replicates.
+    unit_cov = _fou_continuous_unit_autocovariance(int(n), float(hurst), float(theta), float(dt))
+    return np.asarray((float(sigma) ** 2) * unit_cov, dtype=float)
 
 
 def simulate_fou(
@@ -331,23 +493,40 @@ def simulate_fou(
     sigma: float = 1.0,
     dt: float = 1.0,
     burnin: int | None = None,
-    method: str = "euler",
+    method: str = "exact_continuous",
 ) -> np.ndarray:
     """Stationary fractional Ornstein-Uhlenbeck process sampled on an evenly spaced grid.
 
-    ``method="euler"`` (or ``"discrete"``, default) runs the discrete AR(1)-filtered
-    fGn scheme ``x_i = exp(-theta*dt) * x_{i-1} + epsilon_i`` with fGn innovations
-    scaled by ``sigma * dt**H``, returning the zero-mean stationary post-burnin slice
-    without artificial sample demeaning. ``method="exact_continuous"`` samples from the
-    exact stationary continuous-time fOU Gaussian covariance (Cheridito, Kawaguchi &
-    Maejima 2003) via Davies-Harte circulant embedding (Cholesky fallback).
+    ``method="exact_continuous"`` (default) samples from the exact stationary
+    continuous-time fOU Gaussian covariance (Cheridito, Kawaguchi & Maejima 2003) via
+    Davies-Harte circulant embedding (Cholesky fallback). ``method="euler"`` (or
+    ``"discrete"``) runs the discrete AR(1)-filtered fGn scheme
+    ``x_i = exp(-theta*dt) * x_{i-1} + epsilon_i`` with fGn innovations scaled by
+    ``sigma * dt**H``, returning the zero-mean stationary post-burnin slice without
+    artificial sample demeaning.
+
+    Args:
+        n: Output series length (``n >= 2``).
+        hurst: Driving Hurst parameter in ``(0, 1)``.
+        theta: Mean-reversion rate (> 0).
+        rng: NumPy random generator instance.
+        sigma: Diffusion scale multiplier (> 0).
+        dt: Sampling time step (> 0).
+        burnin: Optional burn-in length used by discrete ``euler``/``discrete`` modes.
+        method: Simulation method (``'exact_continuous'``, ``'euler'``, or ``'discrete'``).
+
+    Returns:
+        1-D fOU sample array of length ``n``.
+
+    Raises:
+        ValueError: If parameters leave valid domains or ``method`` is unknown.
     """
     _validate_gaussian_parameters(n, sigma)
     if not (0.0 < hurst < 1.0):
         raise ValueError("H must lie in (0, 1) for fOU")
-    if theta <= 0.0:
+    if not (np.isfinite(theta) and theta > 0.0):
         raise ValueError("theta must be positive for fOU")
-    if dt <= 0.0:
+    if not (np.isfinite(dt) and dt > 0.0):
         raise ValueError("dt must be positive for fOU")
     if method == "exact_continuous":
         g_ext = fou_continuous_autocovariance(n + 1, hurst, theta, sigma=sigma, dt=dt)
@@ -366,9 +545,9 @@ def simulate_fou(
     total = n + burn
     innovations = simulate_fgn(total, hurst, rng, sigma=float(sigma) * (float(dt) ** hurst))
     rho = float(np.exp(-float(theta) * float(dt)))
-    x = np.zeros(total, dtype=float)
-    for i in range(1, total):
-        x[i] = rho * x[i - 1] + innovations[i]
+    innov = innovations.copy()
+    innov[0] = 0.0
+    x = lfilter([1.0], [1.0, -rho], innov)
     return np.asarray(x[burn:], dtype=float)
 
 
@@ -400,9 +579,24 @@ def simulate_multitimescale(
     dependence). Over finite samples, however, the spread of timescales mimics
     power-law scaling and can fool LRD estimators. This makes it a controlled null
     for true-vs-apparent-LRD discrimination.
+
+    Args:
+        n: Output series length (``n >= 2``).
+        rng: NumPy random generator instance.
+        n_components: Number of AR(1) modes (``>= 1``).
+        tau_min: Minimum relaxation timescale in samples (> 0).
+        tau_max: Maximum relaxation timescale in samples (``>= tau_min``).
+        beta_target: Spectral weighting exponent across log-spaced modes.
+        sigma: Output marginal standard deviation (> 0).
+        burnin: Optional burn-in length discarded before standardising.
+
+    Returns:
+        1-D short-memory multi-timescale series of length ``n``.
+
+    Raises:
+        ValueError: If parameter bounds are violated.
     """
-    if n < 2:
-        raise ValueError("n must be at least 2 for multi_timescale")
+    _validate_gaussian_parameters(n, sigma)
     if n_components < 1:
         raise ValueError("n_components must be >= 1")
     if not (0.0 < tau_min <= tau_max):

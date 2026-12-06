@@ -91,3 +91,46 @@ def test_leaderboard_ignores_synthetic_aggregate_metric_rows() -> None:
 
     assert [row.estimator_name for row in rows] == ["B", "A"]
     assert "__all_estimators__" not in {row.estimator_name for row in rows}
+
+
+def test_leaderboard_prefers_095_nominal_coverage_and_uses_run_id() -> None:
+    manifest = BenchmarkManifest(
+        manifest_id="lb_nom",
+        name="lb nom",
+        mode=BenchmarkMode.GROUND_TRUTH,
+        source_spec={"type": "generator_grid"},
+        estimator_specs=(_estimator("A"), _estimator("B")),
+        metric_specs=(
+            MetricSpec(
+                name="coverage",
+                symbol="Cov",
+                requires_truth=True,
+                admissible_modes=(BenchmarkMode.GROUND_TRUTH,),
+                aggregation_rule="mean",
+                optimisation_direction=OptimisationDirection.MAXIMISE,
+                nominal_levels=(0.9, 0.95),
+            ),
+        ),
+        leaderboard_specs=(
+            LeaderboardSpec(
+                mode=BenchmarkMode.GROUND_TRUTH,
+                component_metrics=("coverage",),
+                weights={"coverage": 1.0},
+                name="cov",
+            ),
+        ),
+    )
+    bundle = MetricBundle(
+        per_series=(),
+        aggregate=(
+            MetricValue("r", None, "A", "coverage", 0.5, {"level": "balanced_global"}, {"nominal": 0.9}),
+            MetricValue("r", None, "A", "coverage", 0.95, {"level": "balanced_global"}, {"nominal": 0.95}),
+            MetricValue("r", None, "B", "coverage", 0.9, {"level": "balanced_global"}, {"nominal": 0.9}),
+            MetricValue("r", None, "B", "coverage", 0.85, {"level": "balanced_global"}, {"nominal": 0.95}),
+        ),
+    )
+    rows = WeightedRankLeaderboardBuilder().build(manifest, bundle, run_id="uuid-42")
+    assert all(row.run_id == "uuid-42" for row in rows)
+    assert [row.estimator_name for row in rows] == ["A", "B"]
+    assert rows[0].component_values["coverage"] == 0.95
+    assert rows[0].metadata["component_nominals"] == {"coverage": 0.95}

@@ -1,3 +1,5 @@
+"""Command-line interface implementation for running and validating benchmarks."""
+
 from __future__ import annotations
 
 import argparse
@@ -8,7 +10,39 @@ from pathlib import Path
 from lrdbench.validation import ManifestValidationError
 
 
+def _parse_estimator_filter(raw: list[str] | None) -> list[str] | None:
+    if not raw:
+        return None
+    out = [item.strip() for chunk in raw for item in chunk.split(",") if item.strip()]
+    return out or None
+
+
+def _parse_shard_spec(raw: str | None) -> tuple[int, int] | None:
+    if raw is None:
+        return None
+    parts = raw.strip().split("/")
+    if len(parts) != 2:
+        raise ValueError(f"--shard must have format I/N (e.g. 1/4), got {raw!r}")
+    try:
+        idx = int(parts[0])
+        total = int(parts[1])
+    except ValueError as exc:
+        raise ValueError(f"--shard must contain integers I/N, got {raw!r}") from exc
+    if total < 1 or idx < 1 or idx > total:
+        raise ValueError(f"--shard must satisfy 1 <= I <= N, got {raw!r}")
+    return (idx, total)
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments and dispatch ``lrdbench`` CLI subcommands.
+
+    Args:
+        argv: Optional list of CLI tokens (defaults to ``sys.argv[1:]``).
+
+    Returns:
+        Integer process exit code (``0`` on success, ``2`` on validation or
+        execution errors).
+    """
     parser = argparse.ArgumentParser(prog="lrdbench", description="lrdbench benchmark CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -16,6 +50,46 @@ def main(argv: list[str] | None = None) -> int:
     run_p.add_argument("manifest", type=Path, help="Path to benchmark_manifest.yaml")
     run_p.add_argument("--no-plugins", action="store_true", help="Skip automatic third-party estimator plugin discovery")
     run_p.add_argument("--dry-run", action="store_true", help="Preview the record-estimator grid without fitting")
+    run_p.add_argument(
+        "--estimators",
+        action="append",
+        default=None,
+        help="Subset of manifest estimator or variant names (comma-separated or repeated)",
+    )
+    run_p.add_argument(
+        "--shard",
+        type=str,
+        default=None,
+        help="1-based job shard I/N (e.g. 1/4) for --fit-only cache population",
+    )
+    run_p.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Override execution.estimate_cache_dir with a portable JSON cache directory",
+    )
+    run_p.add_argument(
+        "--fit-only",
+        action="store_true",
+        help="Fit selected/sharded jobs into --cache-dir without running evaluation or reports",
+    )
+    run_p.add_argument(
+        "--evaluate-from-cache",
+        action="store_true",
+        help="Evaluate and build reports strictly from pre-populated estimate cache",
+    )
+    run_p.add_argument(
+        "--executor",
+        choices=("thread", "process"),
+        default=None,
+        help="Override execution backend ('thread' or 'process')",
+    )
+    run_p.add_argument(
+        "--max-workers",
+        type=int,
+        default=None,
+        help="Override maximum parallel workers (>= 1)",
+    )
 
     validate_p = sub.add_parser("validate", help="Validate a YAML benchmark manifest")
     validate_p.add_argument("manifest", type=Path, help="Path to benchmark_manifest.yaml")
@@ -45,30 +119,57 @@ def main(argv: list[str] | None = None) -> int:
         from lrdbench.public_assets import resolve_manifest_argument
         from lrdbench.runner import BenchmarkRunner, run_manifest_path
 
-        with resolve_manifest_argument(args.manifest) as manifest_path:
-            if args.dry_run:
-                from lrdbench.manifest import load_manifest
+        try:
+            estimator_filter = _parse_estimator_filter(args.estimators)
+            shard = _parse_shard_spec(args.shard)
+            with resolve_manifest_argument(args.manifest) as manifest_path:
+                if args.dry_run:
+                    from lrdbench.manifest import load_manifest
 
-                manifest = load_manifest(manifest_path)
-                runner = BenchmarkRunner(discover_plugins=not args.no_plugins)
-                preview = runner.preview(manifest, manifest_path=manifest_path)
-                print(f"mode={preview['mode']}")
-                print(f"n_records={preview['n_records']}")
-                print(f"n_estimators={preview['n_estimators']}")
-                print(f"n_fit_jobs={preview['n_fit_jobs']}")
-                if preview["n_contaminated"]:
-                    print(f"n_clean={preview['n_clean']}")
-                    print(f"n_contaminated={preview['n_contaminated']}")
-                if preview["n_preprocessed"]:
-                    print(f"n_preprocessed={preview['n_preprocessed']}")
-                print(f"global_seed={preview['global_seed']}")
-                print("dry_run=completed (no estimators were fitted)")
-                return 0
-            out = run_manifest_path(manifest_path, discover_plugins=not args.no_plugins)
+                    manifest = load_manifest(manifest_path)
+                    runner = BenchmarkRunner(discover_plugins=not args.no_plugins)
+                    preview = runner.preview(
+                        manifest,
+                        manifest_path=manifest_path,
+                        estimator_filter=estimator_filter,
+                        shard=shard,
+                    )
+                    print(f"mode={preview['mode']}")
+                    print(f"n_records={preview['n_records']}")
+                    print(f"n_estimators={preview['n_estimators']}")
+                    print(f"n_fit_jobs={preview['n_fit_jobs']}")
+                    if preview["n_contaminated"]:
+                        print(f"n_clean={preview['n_clean']}")
+                        print(f"n_contaminated={preview['n_contaminated']}")
+                    if preview["n_preprocessed"]:
+                        print(f"n_preprocessed={preview['n_preprocessed']}")
+                    print(f"global_seed={preview['global_seed']}")
+                    print("dry_run=completed (no estimators were fitted)")
+                    return 0
+                out = run_manifest_path(
+                    manifest_path,
+                    discover_plugins=not args.no_plugins,
+                    estimator_filter=estimator_filter,
+                    shard=shard,
+                    cache_dir=args.cache_dir,
+                    fit_only=args.fit_only,
+                    evaluate_from_cache=args.evaluate_from_cache,
+                    executor=args.executor,
+                    max_workers=args.max_workers,
+                )
+        except (FileNotFoundError, ManifestValidationError, ValueError, TypeError) as exc:
+            print(f"error={exc}", file=sys.stderr)
+            return 2
         print(f"run_id={out.run_id}")
-        print(f"result_store={out.result_store_path}")
-        if out.report_bundle and out.report_bundle.html_report_path:
-            print(f"html_report={out.report_bundle.html_report_path}")
+        if args.fit_only:
+            print("fit_only=completed")
+            print(f"n_estimates={len(out.estimates)}")
+            if args.cache_dir is not None:
+                print(f"cache_dir={args.cache_dir}")
+        else:
+            print(f"result_store={out.result_store_path}")
+            if out.report_bundle and out.report_bundle.html_report_path:
+                print(f"html_report={out.report_bundle.html_report_path}")
         if out.plugin_provenance:
             print(f"plugins_discovered={len(out.plugin_provenance)}")
             failed = [p for p in out.plugin_provenance if p.status != "ok"]

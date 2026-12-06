@@ -1,3 +1,5 @@
+"""ARFIMA(0, d, 0) synthetic generator exposing memory parameter and class truths."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -13,12 +15,16 @@ from lrdbench.schema import ProvenanceRecord, SeriesRecord, TruthSpec
 
 
 class ARFIMAGenerator(BaseGenerator):
+    """Benchmark generator for stationary ARFIMA(0, d, 0) processes."""
+
     @property
     def family(self) -> str:
+        """Generator family key (``'ARFIMA'``)."""
         return "ARFIMA"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return "0.3.0"
 
     def generate(
@@ -29,6 +35,20 @@ class ARFIMAGenerator(BaseGenerator):
         seed: int | None,
         manifest_id: str | None,
     ) -> SeriesRecord:
+        """Generate an ARFIMA(0, d, 0) series record and companion ``lrd_class`` truth.
+
+        Args:
+            record_id: Deterministic record identifier.
+            params: Generator parameters (``n``, ``d``, optional ``sigma``, ``method``, ``p=0``, ``q=0``).
+            seed: Deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+
+        Returns:
+            Populated :class:`SeriesRecord`.
+
+        Raises:
+            ValueError: If nonzero AR/MA orders ``p`` or ``q`` are requested.
+        """
         n = int(params["n"])
         d = float(params["d"])
         sigma = float(params.get("sigma", 1.0))

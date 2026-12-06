@@ -1,13 +1,21 @@
+"""End-to-end benchmark orchestration loop connecting manifests, fits, metrics, and reports."""
+
 from __future__ import annotations
 
 import hashlib
-import itertools
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from lrdbench._record_grid import (
+    contaminated_record_id,
+    expand_generator_grid,
+    expand_operator_grid,
+    materialise_synthetic_records,
+    synthetic_record_id,
+)
 from lrdbench.defaults import (
     build_default_contamination_registry,
     build_default_estimator_registry,
@@ -34,6 +42,8 @@ from lrdbench.schema import (
     ArtefactRecord,
     BenchmarkManifest,
     BenchmarkRunOutput,
+    EstimatorSpec,
+    MetricBundle,
     PluginProvenanceRecord,
     ReportSpec,
     SeriesRecord,
@@ -43,15 +53,13 @@ from lrdbench.seeding import derive_seed as _stable_seed
 
 
 def _record_id(manifest_id: str, family: str, params: dict[str, Any], rep: int) -> str:
-    key = f"{manifest_id}|{family}|{canonical_parameter_items(params)}|{rep}"
-    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
+    return synthetic_record_id(manifest_id, family, params, rep)
 
 
 def _contam_record_id(
     manifest_id: str, clean_id: str, op_name: str, op_params: dict[str, Any]
 ) -> str:
-    key = f"{manifest_id}|{clean_id}|{op_name}|{canonical_parameter_items(op_params)}"
-    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
+    return contaminated_record_id(manifest_id, clean_id, op_name, op_params)
 
 
 def _preproc_record_id(
@@ -67,6 +75,37 @@ def _file_sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _select_estimator_specs(
+    estimator_specs: tuple[EstimatorSpec, ...],
+    estimator_filter: Sequence[str] | None,
+) -> tuple[EstimatorSpec, ...]:
+    if not estimator_filter:
+        return estimator_specs
+    requested = [name.strip() for name in estimator_filter if name.strip()]
+    if not requested:
+        return estimator_specs
+    wanted = set(requested)
+    selected = tuple(
+        espec
+        for espec in estimator_specs
+        if espec.name in wanted or espec.name.split("::", 1)[0] in wanted
+    )
+    matched = {es.name for es in selected} | {es.name.split("::", 1)[0] for es in selected}
+    unknown = sorted(wanted - matched)
+    if unknown:
+        raise ValueError(f"unknown estimator filter name(s): {unknown}")
+    return selected
+
+
+def _validate_shard(shard: tuple[int, int] | None) -> tuple[int, int] | None:
+    if shard is None:
+        return None
+    idx, total = int(shard[0]), int(shard[1])
+    if total < 1 or idx < 1 or idx > total:
+        raise ValueError(f"shard must satisfy 1 <= index <= total, got {idx}/{total}")
+    return (idx, total)
 
 
 def _ml_model_artefacts(run_id: str, export_root: Path) -> tuple[ArtefactRecord, ...]:
@@ -91,62 +130,19 @@ def _ml_model_artefacts(run_id: str, export_root: Path) -> tuple[ArtefactRecord,
 
 
 def _expand_generator_grid(source: dict[str, Any]) -> list[tuple[str, dict[str, Any], int]]:
-    if source.get("type") != "generator_grid":
-        raise ValueError("runner only supports source.type == generator_grid")
-    out: list[tuple[str, dict[str, Any], int]] = []
-    for block in source["generators"]:
-        family = str(block["family"])
-        params = dict(block["params"])
-        reps = int(block.get("replicates", 1))
-        keys = list(params)
-        val_lists: list[list[Any]] = []
-        for k in keys:
-            v = params[k]
-            val_lists.append(v if isinstance(v, list) else [v])
-        for combo in itertools.product(*val_lists):
-            pdict = dict(zip(keys, combo, strict=True))
-            if family.upper() == "ARFIMA":
-                p = int(pdict.get("p", 0))
-                q = int(pdict.get("q", 0))
-                if p != 0 or q != 0:
-                    raise ValueError("ARFIMA generator supports only (0,d,0) in this release")
-            for rep in range(reps):
-                out.append((family, pdict, rep))
-    return out
+    return expand_generator_grid(source, validate_arfima=True, error_context="runner")
 
 
 def _expand_contamination_grid(
     contamination: Mapping[str, Any],
 ) -> list[tuple[str, dict[str, Any]]]:
-    out: list[tuple[str, dict[str, Any]]] = []
-    for block in contamination.get("operators", []):
-        name = str(block["name"])
-        params = dict(block["params"])
-        keys = list(params)
-        val_lists: list[list[Any]] = []
-        for k in keys:
-            v = params[k]
-            val_lists.append(v if isinstance(v, list) else [v])
-        for combo in itertools.product(*val_lists):
-            out.append((name, dict(zip(keys, combo, strict=True))))
-    return out
+    return expand_operator_grid(contamination)
 
 
 def _expand_preprocessing_grid(
     preprocessing: Mapping[str, Any],
 ) -> list[tuple[str, dict[str, Any]]]:
-    out: list[tuple[str, dict[str, Any]]] = []
-    for block in preprocessing.get("operators", []):
-        name = str(block["name"])
-        params = dict(block.get("params") or {})
-        keys = list(params)
-        val_lists: list[list[Any]] = []
-        for k in keys:
-            v = params[k]
-            val_lists.append(v if isinstance(v, list) else [v])
-        for combo in itertools.product(*val_lists):
-            out.append((name, dict(zip(keys, combo, strict=True))))
-    return out
+    return expand_operator_grid(preprocessing)
 
 
 class BenchmarkRunner:
@@ -183,6 +179,16 @@ class BenchmarkRunner:
         preprocessing: PreprocessingRegistry | None = None,
         discover_plugins: bool = True,
     ) -> None:
+        """Initialise default registries and optionally load third-party estimator plugins.
+
+        Args:
+            generators: Optional custom generator registry.
+            estimators: Optional explicit estimator registry (bypasses plugin discovery).
+            contaminations: Optional custom contamination registry.
+            preprocessing: Optional custom preprocessing registry.
+            discover_plugins: Discover estimator plugins from environment variables when
+                ``estimators`` is not provided.
+        """
         self.generators = generators or build_default_generator_registry()
         self.contaminations = contaminations or build_default_contamination_registry()
         self.preprocessing = preprocessing or build_default_preprocessing_registry()
@@ -218,6 +224,13 @@ class BenchmarkRunner:
         *,
         manifest_path: Path | None = None,
         base_dir: Path | None = None,
+        estimator_filter: Sequence[str] | None = None,
+        shard: tuple[int, int] | None = None,
+        cache_dir: str | Path | None = None,
+        fit_only: bool = False,
+        evaluate_from_cache: bool = False,
+        executor: str | None = None,
+        max_workers: int | None = None,
     ) -> BenchmarkRunOutput:
         """Execute the full benchmark loop for ``manifest``.
 
@@ -228,15 +241,23 @@ class BenchmarkRunner:
             base_dir: Alternative directory for relative path resolution.
                 If ``None``, defaults to ``manifest_path.parent`` or
                 :obj:`Path.cwd()`.
+            estimator_filter: Optional subset of estimator/variant names to run.
+            shard: Optional 1-based ``(index, total)`` job shard (requires ``fit_only=True``).
+            cache_dir: Optional directory overriding ``execution.estimate_cache_dir``.
+            fit_only: Run only estimation jobs to populate cache, skipping evaluation/reports.
+            evaluate_from_cache: Evaluate/report strictly from pre-populated cache entries.
+            executor: Optional backend override (``'thread'`` or ``'process'``).
+            max_workers: Optional worker count override (``>= 1``).
 
         Returns:
             A :class:`BenchmarkRunOutput` containing the run ID, records,
-            estimates, metrics, leaderboards, and report bundle.
+            estimates, metrics, leaderboards, and report bundle (or empty
+            evaluation fields when ``fit_only=True``).
 
         Raises:
             NotImplementedError: If the manifest mode is not supported.
-            ValueError: If the manifest requests unsupported generator
-                parameters (e.g. ARFIMA with ``p != 0`` or ``q != 0``).
+            ValueError: If options conflict, estimators/shards are invalid, or cache is required.
+            FileNotFoundError: If ``evaluate_from_cache=True`` and cached estimates are missing.
         """
         if manifest.mode not in (
             BenchmarkMode.GROUND_TRUTH,
@@ -247,6 +268,34 @@ class BenchmarkRunner:
                 f"mode {manifest.mode.value!r} is not implemented in this release "
                 f"(supported: ground_truth, stress_test, observational)"
             )
+        if fit_only and evaluate_from_cache:
+            raise ValueError("--fit-only and --evaluate-from-cache cannot be combined")
+        parsed_shard = _validate_shard(shard)
+        if parsed_shard is not None and not fit_only:
+            raise ValueError("--shard requires --fit-only to avoid writing partial reports")
+
+        selected_specs = _select_estimator_specs(manifest.estimator_specs, estimator_filter)
+        manifest = replace(manifest, estimator_specs=selected_specs)
+
+        effective_exec = dict(manifest.execution_spec)
+        if cache_dir is not None:
+            effective_exec["estimate_cache_dir"] = str(cache_dir)
+            effective_exec["cache_read"] = True
+            effective_exec["cache_write"] = True
+        if executor is not None:
+            effective_exec["executor"] = executor
+        if max_workers is not None:
+            effective_exec["max_workers"] = max_workers
+        if (fit_only or evaluate_from_cache) and not effective_exec.get("estimate_cache_dir"):
+            raise ValueError(
+                "--fit-only and --evaluate-from-cache require a cache directory "
+                "(pass --cache-dir or configure execution.estimate_cache_dir)"
+            )
+        if evaluate_from_cache:
+            effective_exec["cache_read"] = True
+            effective_exec["cache_write"] = False
+            effective_exec["require_cache"] = True
+
         run_id = str(uuid.uuid4())
         global_seed = int(manifest.seed_spec.get("global_seed", 0))
 
@@ -287,15 +336,32 @@ class BenchmarkRunner:
             global_seed=global_seed,
         )
 
+        jobs = collect_fit_jobs(records, manifest.estimator_specs)
+        if parsed_shard is not None:
+            s_idx, s_total = parsed_shard
+            jobs = jobs[s_idx - 1 :: s_total]
+
         estimates = run_fit_jobs(
-            collect_fit_jobs(records, manifest.estimator_specs),
+            jobs,
             estimators=self.estimators,
-            execution_spec=dict(manifest.execution_spec),
+            execution_spec=effective_exec,
             cwd=resolve_dir,
         )
 
-        metrics = evaluator.evaluate(manifest, records, estimates)
-        boards = self._leaderboard.build(manifest, metrics)
+        if fit_only:
+            return BenchmarkRunOutput(
+                run_id=run_id,
+                records=tuple(records),
+                estimates=tuple(estimates),
+                metrics=MetricBundle(per_series=(), aggregate=()),
+                leaderboards=(),
+                report_bundle=None,
+                result_store_path=None,
+                plugin_provenance=tuple(self._plugin_provenance),
+            )
+
+        metrics = evaluator.evaluate(manifest, records, estimates, run_id=run_id)
+        boards = self._leaderboard.build(manifest, metrics, run_id=run_id)
 
         store_root = export_root / run_id
         store = CsvResultStore(store_root)
@@ -305,16 +371,17 @@ class BenchmarkRunner:
         store.write_metrics(metrics)
         store.write_leaderboards(boards)
 
+        model_artefacts = _ml_model_artefacts(run_id, export_root)
         bundle = self._reporter.build(
             manifest,
             metrics,
             boards,
             report_spec=report_spec,
             run_id=run_id,
+            extra_artefacts=model_artefacts,
+            estimates=estimates,
+            records=records,
         )
-        model_artefacts = _ml_model_artefacts(run_id, export_root)
-        if model_artefacts:
-            bundle = replace(bundle, artefacts=tuple(bundle.artefacts) + model_artefacts)
 
         store.write_plugin_provenance(self._plugin_provenance)
         store.write_artefacts(bundle.artefacts)
@@ -338,12 +405,26 @@ class BenchmarkRunner:
         *,
         manifest_path: Path | None = None,
         base_dir: Path | None = None,
+        estimator_filter: Sequence[str] | None = None,
+        shard: tuple[int, int] | None = None,
     ) -> dict[str, object]:
         """Dry-run preview: materialise records and report grid size without fitting.
 
+        Args:
+            manifest: Validated :class:`BenchmarkManifest`.
+            manifest_path: Path to the manifest file used for relative path resolution.
+            base_dir: Explicit override directory for resolving relative observational paths.
+            estimator_filter: Optional subset of estimator/variant names to include.
+            shard: Optional 1-based ``(index, total)`` job shard specification.
+
         Returns:
-            Dictionary with ``mode``, ``n_records``, ``n_estimators``,
-            ``n_fit_jobs``, ``n_clean``, ``n_contaminated``, and ``global_seed``.
+            Summary dictionary with keys ``mode``, ``n_records``, ``n_estimators``,
+            ``n_fit_jobs``, ``n_clean``, ``n_contaminated``, ``n_preprocessed``,
+            and ``global_seed``.
+
+        Raises:
+            NotImplementedError: If ``manifest.mode`` is unsupported.
+            ValueError: If ``estimator_filter`` or ``shard`` is invalid.
         """
         if manifest.mode not in (
             BenchmarkMode.GROUND_TRUTH,
@@ -354,6 +435,8 @@ class BenchmarkRunner:
                 f"mode {manifest.mode.value!r} is not implemented in this release "
                 f"(supported: ground_truth, stress_test, observational)"
             )
+        parsed_shard = _validate_shard(shard)
+        selected_specs = _select_estimator_specs(manifest.estimator_specs, estimator_filter)
         global_seed = int(manifest.seed_spec.get("global_seed", 0))
         resolve_dir = (
             base_dir
@@ -372,7 +455,13 @@ class BenchmarkRunner:
         records = self._apply_preprocessing(manifest, records, global_seed)
 
         n_records = len(records)
-        n_estimators = len(manifest.estimator_specs)
+        n_estimators = len(selected_specs)
+        total_jobs = n_records * n_estimators
+        n_fit_jobs = (
+            len(range(parsed_shard[0] - 1, total_jobs, parsed_shard[1]))
+            if parsed_shard is not None
+            else total_jobs
+        )
         n_clean = sum(1 for r in records if r.annotations.get("stress_role") != "contaminated")
         n_contaminated = n_records - n_clean
         n_preprocessed = sum(
@@ -382,7 +471,7 @@ class BenchmarkRunner:
             "mode": manifest.mode.value,
             "n_records": n_records,
             "n_estimators": n_estimators,
-            "n_fit_jobs": n_records * n_estimators,
+            "n_fit_jobs": n_fit_jobs,
             "n_clean": n_clean,
             "n_contaminated": n_contaminated,
             "n_preprocessed": n_preprocessed,
@@ -392,69 +481,31 @@ class BenchmarkRunner:
     def _generate_records_ground_truth(
         self, manifest: BenchmarkManifest, global_seed: int
     ) -> list[SeriesRecord]:
-        triples = _expand_generator_grid(dict(manifest.source_spec))
-        records: list[SeriesRecord] = []
-        for family, params, rep in triples:
-            gen = self.generators.get(family)
-            rid = _record_id(manifest.manifest_id, family, params, rep)
-            seed = _stable_seed(global_seed, manifest.manifest_id, family, params, rep)
-            rec = gen.generate(
-                record_id=rid,
-                params=params,
-                seed=seed,
-                manifest_id=manifest.manifest_id,
-            )
-            records.append(rec)
-        return records
+        return materialise_synthetic_records(
+            manifest_id=manifest.manifest_id,
+            source_spec=dict(manifest.source_spec),
+            generators=self.generators,
+            global_seed=global_seed,
+            validate_arfima=True,
+            error_context="runner",
+        )
 
     def _generate_records_stress_test(
         self, manifest: BenchmarkManifest, global_seed: int
     ) -> list[SeriesRecord]:
-        triples = _expand_generator_grid(dict(manifest.source_spec))
-        scenarios = _expand_contamination_grid(dict(manifest.contamination_spec))
-        records: list[SeriesRecord] = []
-        for family, params, rep in triples:
-            gen = self.generators.get(family)
-            rid = _record_id(manifest.manifest_id, family, params, rep)
-            seed = _stable_seed(global_seed, manifest.manifest_id, family, params, rep)
-            rec = gen.generate(
-                record_id=rid,
-                params=params,
-                seed=seed,
-                manifest_id=manifest.manifest_id,
-            )
-            clean = replace(
-                rec,
-                annotations={
-                    **dict(rec.annotations),
-                    "stress_role": "clean",
-                    "pair_group_id": rec.record_id,
-                    "contamination_operator": "clean",
-                    "contamination_family": "clean",
-                    "contamination_severity": "clean",
-                },
-            )
-            records.append(clean)
-            for op_name, op_params in scenarios:
-                op = self.contaminations.get(op_name)
-                nid = _contam_record_id(manifest.manifest_id, clean.record_id, op_name, op_params)
-                cseed = _stable_seed(
-                    global_seed,
-                    manifest.manifest_id,
-                    "contam",
-                    clean.record_id,
-                    op_name,
-                    tuple(canonical_parameter_items(op_params)),
-                )
-                contaminated = op.apply(
-                    clean,
-                    params=op_params,
-                    seed=cseed,
-                    manifest_id=manifest.manifest_id,
-                    new_record_id=nid,
-                )
-                records.append(contaminated)
-        return records
+        return materialise_synthetic_records(
+            manifest_id=manifest.manifest_id,
+            source_spec=dict(manifest.source_spec),
+            generators=self.generators,
+            global_seed=global_seed,
+            validate_arfima=True,
+            error_context="runner",
+            contaminations=self.contaminations,
+            contamination_spec=dict(manifest.contamination_spec),
+            include_clean=True,
+            contam_seed_tag="contam",
+            annotate_stress=True,
+        )
 
     def _apply_preprocessing(
         self,
@@ -509,39 +560,88 @@ class BenchmarkRunner:
         return out
 
 
-def run_manifest_path(path: str | Path, *, discover_plugins: bool = True) -> BenchmarkRunOutput:
+def run_manifest_path(
+    path: str | Path,
+    *,
+    discover_plugins: bool = True,
+    estimator_filter: Sequence[str] | None = None,
+    shard: tuple[int, int] | None = None,
+    cache_dir: str | Path | None = None,
+    fit_only: bool = False,
+    evaluate_from_cache: bool = False,
+    executor: str | None = None,
+    max_workers: int | None = None,
+) -> BenchmarkRunOutput:
     """Convenience entry-point: load a manifest from disk and run it.
 
     Args:
-        path: Filesystem path to a YAML manifest.
-        discover_plugins: Whether to auto-discover third-party estimator
-            plugins via environment variables.
+        path: Path to the benchmark manifest YAML file.
+        discover_plugins: Whether to discover third-party estimator plugins.
+        estimator_filter: Optional subset of estimator or variant names to run.
+        shard: Optional 1-based ``(index, total)`` job shard for ``fit_only`` runs.
+        cache_dir: Optional directory overriding ``execution.estimate_cache_dir``.
+        fit_only: Execute fits into the cache without evaluation or reporting.
+        evaluate_from_cache: Evaluate and report strictly from pre-populated cache entries.
+        executor: Optional execution backend override (``'thread'`` or ``'process'``).
+        max_workers: Optional worker concurrency override.
 
     Returns:
-        The completed benchmark run output.
+        Completed :class:`BenchmarkRunOutput`.
     """
     p = Path(path)
     manifest = load_manifest(p)
-    return BenchmarkRunner(discover_plugins=discover_plugins).run(manifest, manifest_path=p)
+    return BenchmarkRunner(discover_plugins=discover_plugins).run(
+        manifest,
+        manifest_path=p,
+        estimator_filter=estimator_filter,
+        shard=shard,
+        cache_dir=cache_dir,
+        fit_only=fit_only,
+        evaluate_from_cache=evaluate_from_cache,
+        executor=executor,
+        max_workers=max_workers,
+    )
 
 
 def run_manifest_mapping(
-    data: dict[str, Any], *, base_dir: Path | None = None, discover_plugins: bool = True
+    data: dict[str, Any],
+    *,
+    base_dir: Path | None = None,
+    discover_plugins: bool = True,
+    estimator_filter: Sequence[str] | None = None,
+    shard: tuple[int, int] | None = None,
+    cache_dir: str | Path | None = None,
+    fit_only: bool = False,
+    evaluate_from_cache: bool = False,
+    executor: str | None = None,
+    max_workers: int | None = None,
 ) -> BenchmarkRunOutput:
     """Convenience entry-point: run a benchmark from an in-memory dictionary.
 
-    This is useful for programmatic benchmark construction or testing.
-
     Args:
-        data: Dictionary matching the manifest schema.
-        base_dir: Directory used to resolve relative paths (e.g. CSV files).
-        discover_plugins: Whether to auto-discover third-party estimator
-            plugins via environment variables.
+        data: Top-level manifest mapping equivalent to parsed YAML.
+        base_dir: Base directory for resolving relative observational file paths.
+        discover_plugins: Whether to discover third-party estimator plugins.
+        estimator_filter: Optional subset of estimator or variant names to run.
+        shard: Optional 1-based ``(index, total)`` job shard for ``fit_only`` runs.
+        cache_dir: Optional directory overriding ``execution.estimate_cache_dir``.
+        fit_only: Execute fits into the cache without evaluation or reporting.
+        evaluate_from_cache: Evaluate and report strictly from pre-populated cache entries.
+        executor: Optional execution backend override (``'thread'`` or ``'process'``).
+        max_workers: Optional worker concurrency override.
 
     Returns:
-        The completed benchmark run output.
+        Completed :class:`BenchmarkRunOutput`.
     """
     manifest = manifest_from_mapping(data)
     return BenchmarkRunner(discover_plugins=discover_plugins).run(
-        manifest, base_dir=base_dir or Path.cwd()
+        manifest,
+        base_dir=base_dir or Path.cwd(),
+        estimator_filter=estimator_filter,
+        shard=shard,
+        cache_dir=cache_dir,
+        fit_only=fit_only,
+        evaluate_from_cache=evaluate_from_cache,
+        executor=executor,
+        max_workers=max_workers,
     )

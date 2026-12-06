@@ -1,3 +1,5 @@
+"""Discovery and resolution of packaged benchmark suites and checkout manifests."""
+
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -21,6 +23,11 @@ def _packaged_suite_dir() -> resources.abc.Traversable:
 
 
 def list_public_suites() -> tuple[str, ...]:
+    """List all available public benchmark suite names across checkout and package data.
+
+    Returns:
+        Sorted tuple of suite stems without ``.yaml`` suffixes.
+    """
     names: set[str] = set()
     source_dir = _source_suite_dir()
     if source_dir.is_dir():
@@ -37,6 +44,17 @@ def list_public_suites() -> tuple[str, ...]:
 
 @contextmanager
 def resolve_manifest_argument(value: str | Path) -> Iterator[Path]:
+    """Resolve a CLI manifest path or packaged suite name to an existing file path.
+
+    Args:
+        value: Local file path or public suite name (with or without ``.yaml``).
+
+    Yields:
+        Existing :class:`Path` pointing to the resolved YAML manifest.
+
+    Raises:
+        FileNotFoundError: If neither a local file nor a packaged suite matches ``value``.
+    """
     path = Path(value)
     if path.is_file():
         yield path

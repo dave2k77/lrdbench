@@ -1,3 +1,5 @@
+"""Ingestion and quality-control checks for observational CSV and inline series."""
+
 from __future__ import annotations
 
 import hashlib
@@ -146,7 +148,25 @@ def _observational_qc(
 def load_observational_records(
     manifest: BenchmarkManifest, *, base_dir: Path, global_seed: int = 0
 ) -> list[SeriesRecord]:
-    """Build observational SeriesRecords from manifest.source_spec (no truth)."""
+    """Build observational :class:`SeriesRecord` objects from ``manifest.source_spec``.
+
+    Supports ``inline_table`` and ``csv_series_index`` sources with identical QC,
+    ``sampling_rate``, ``time_axis``, ``metadata``, and ``missing_policy`` checks,
+    leaving ``truth=None``.
+
+    Args:
+        manifest: Validated benchmark manifest in observational mode.
+        base_dir: Base directory used to resolve relative CSV paths.
+        global_seed: Base seed used to derive per-record lineage seeds.
+
+    Returns:
+        List of observational :class:`SeriesRecord` instances.
+
+    Raises:
+        ValueError: If ``source.type`` is unsupported, missing-value policy fails,
+            or any series has fewer than two retained samples.
+        FileNotFoundError: If a referenced CSV file does not exist.
+    """
     src = dict(manifest.source_spec)
     st = str(src.get("type", ""))
     if st == "inline_table":
@@ -162,10 +182,49 @@ def _load_inline_table(
     records: list[SeriesRecord] = []
     for i, block in enumerate(src["series"]):
         rid = str(block.get("record_id") or f"{manifest.manifest_id}_inline_{i}")
-        vals = np.asarray(block["values"], dtype=float).reshape(-1)
+        raw_values = np.asarray(block["values"], dtype=float).reshape(-1)
+        raw_time_axis = None
+        if block.get("time_axis") is not None:
+            raw_time_axis = np.asarray(block["time_axis"], dtype=float).reshape(-1)
+            if raw_time_axis.size != raw_values.size:
+                raise ValueError(
+                    f"inline series {rid!r} time_axis length ({raw_time_axis.size}) "
+                    f"must match values length ({raw_values.size})"
+                )
+        sampling_rate = (
+            float(block["sampling_rate"]) if block.get("sampling_rate") is not None else None
+        )
+        missing_policy = str(block.get("missing_policy", "error"))
+        metadata = dict(block.get("metadata") or {})
+        vals, time_axis, missing_count, interior_missing_count = _apply_missing_policy(
+            rid=rid,
+            path=Path("<inline_table>"),
+            values=raw_values,
+            time_axis=raw_time_axis,
+            policy=missing_policy,
+        )
         if vals.size < 2:
             raise ValueError(f"inline series {rid!r} must have at least two samples")
         seed = _stable_series_seed(global_seed, manifest.manifest_id, "inline", rid, i)
+        qc = _observational_qc(
+            raw_count=int(raw_values.size),
+            values=vals,
+            time_axis=time_axis,
+            missing_count=missing_count,
+            interior_missing_count=interior_missing_count,
+        )
+        if (
+            time_axis is not None
+            and time_axis.size >= 2
+            and (not qc["is_monotonic_time"] or not qc["is_uniformly_sampled"])
+        ):
+            warnings.warn(
+                f"observational inline series {rid!r} has non-monotonic or non-uniform "
+                f"time_axis (is_monotonic_time={qc['is_monotonic_time']}, "
+                f"dt_max_rel_dev={qc['dt_max_rel_dev']})",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         prov = ProvenanceRecord(
             record_id=rid,
             parent_id=None,
@@ -179,13 +238,24 @@ def _load_inline_table(
         ann: dict[str, Any] = {
             "source_kind": "inline_table",
             "series_index": i,
+            "missing_policy": missing_policy,
+            "original_row_count": int(raw_values.size),
+            "retained_sample_count": int(vals.size),
+            "missing_sample_count": missing_count,
+            "qc": qc,
         }
+        if sampling_rate is not None:
+            ann["sampling_rate"] = sampling_rate
+        if metadata:
+            ann["metadata"] = metadata
+            for key, value in metadata.items():
+                ann.setdefault(str(key), value)
         records.append(
             SeriesRecord(
                 record_id=rid,
                 values=vals,
-                time_axis=None,
-                sampling_rate=None,
+                time_axis=time_axis,
+                sampling_rate=sampling_rate,
                 source_type=SourceType.OBSERVATIONAL,
                 source_name="inline_table",
                 truth=None,

@@ -1,3 +1,5 @@
+"""Stratum extraction and canonical sorting helpers for stratified benchmark evaluation."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -7,6 +9,14 @@ from lrdbench.schema import SeriesRecord
 
 
 def stratum_from_record(record: SeriesRecord) -> Mapping[str, Any]:
+    """Extract canonical stratum attributes from a :class:`SeriesRecord`.
+
+    Args:
+        record: Input series record carrying annotations and optional truth.
+
+    Returns:
+        Dictionary of ordered stratum fields present on ``record``.
+    """
     keys = (
         "process_family",
         "simulation_method",
@@ -47,5 +57,13 @@ def stratum_from_record(record: SeriesRecord) -> Mapping[str, Any]:
 
 
 def stratum_key(record: SeriesRecord) -> tuple[tuple[str, Any], ...]:
+    """Return a sorted hashable tuple key uniquely identifying ``record``'s stratum.
+
+    Args:
+        record: Input series record.
+
+    Returns:
+        Sorted tuple of ``(field_name, field_value)`` pairs.
+    """
     d = stratum_from_record(record)
     return tuple(sorted(d.items(), key=lambda kv: kv[0]))

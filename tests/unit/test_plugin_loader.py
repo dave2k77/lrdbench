@@ -75,6 +75,22 @@ class TestModuleLoading:
             with pytest.raises(TypeError):
                 _load_entry_points(mod)
 
+    def test_same_stem_in_different_directories_uses_distinct_module_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d1 = Path(td) / "dir_a"
+            d2 = Path(td) / "dir_b"
+            d1.mkdir()
+            d2.mkdir()
+            p1 = d1 / "shared_name.py"
+            p2 = d2 / "shared_name.py"
+            p1.write_text("VALUE = 'from_a'\n", encoding="utf-8")
+            p2.write_text("VALUE = 'from_b'\n", encoding="utf-8")
+            m1 = _load_module_by_path(p1)
+            m2 = _load_module_by_path(p2)
+            assert m1.__name__ != m2.__name__
+            assert m1.VALUE == "from_a"
+            assert m2.VALUE == "from_b"
+
 
 class TestEnvDiscovery:
     def test_no_env_returns_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:

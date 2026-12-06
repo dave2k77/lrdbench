@@ -1,3 +1,5 @@
+"""Shared severity labelling and series record construction helpers for contaminations."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -12,7 +14,15 @@ from lrdbench.schema import ProvenanceRecord, SeriesRecord, TransformationRecord
 
 
 def contamination_severity_label(op_name: str, op_params: Mapping[str, Any]) -> str:
-    """Stable severity tag for stratum labels and failure-map exports."""
+    """Stable severity tag for stratum labels and failure-map exports.
+
+    Args:
+        op_name: Registered contamination operator name.
+        op_params: Operator hyperparameter mapping.
+
+    Returns:
+        Human-readable severity tier string or deterministic parameter key.
+    """
     if op_params.get("severity") is not None:
         return str(op_params["severity"])
     if not op_params:
@@ -35,6 +45,22 @@ def build_contaminated_series(
     op_version: str,
     seed: int | None = None,
 ) -> SeriesRecord:
+    """Wrap contaminated array values into a provenance-linked child :class:`SeriesRecord`.
+
+    Args:
+        record: Clean parent :class:`SeriesRecord`.
+        new_record_id: Identifier assigned to the contaminated child record.
+        values: Contaminated 1-D signal values.
+        manifest_id: Active manifest identifier for provenance.
+        op_name: Contamination operator name.
+        op_family: Contamination category (e.g. ``'trend'``, ``'level'``).
+        op_params: Applied operator parameter mapping.
+        op_version: Operator implementation version string.
+        seed: Deterministic RNG seed used to generate the contamination.
+
+    Returns:
+        Contaminated :class:`SeriesRecord` retaining latent clean truth metadata.
+    """
     severity = contamination_severity_label(op_name, op_params)
     trans = TransformationRecord(
         name=op_name,

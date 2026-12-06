@@ -1,9 +1,13 @@
+"""Spectral and Whittle likelihood estimators (GPH, Periodogram, Whittle, Local Whittle)."""
+
 from __future__ import annotations
 
 import math
 import time
+from collections.abc import Mapping
 from dataclasses import replace
 from statistics import NormalDist
+from typing import Any
 
 import numpy as np
 from scipy.optimize import minimize_scalar
@@ -33,7 +37,20 @@ def _as_target_estimand(value: float | None, target_estimand: str) -> float | No
         return float(value) + 0.5
     if target_estimand == "spectral_exponent_beta":
         return 2.0 * float(value)
-    return float(value)
+    if target_estimand == "long_memory_parameter":
+        return float(value)
+    raise ValueError(f"unsupported target_estimand for spectral estimator: {target_estimand!r}")
+
+
+def _resolve_spectral_m(n: int, params: Mapping[str, Any]) -> int | None:
+    if params.get("m") is not None:
+        return int(params["m"])
+    if params.get("m_power") is not None:
+        power = float(params["m_power"])
+        if not math.isfinite(power) or not (0.0 < power < 1.0):
+            raise ValueError(f"m_power must be finite and in (0, 1), got {power!r}")
+        return int(n**power)
+    return None
 
 
 def _apply_taper(x: np.ndarray, taper: str | None) -> np.ndarray:
@@ -116,21 +133,35 @@ class GPHEstimator(BaseEstimator):
     VERSION = "0.6.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the GPH estimator from its manifest specification.
+
+        Args:
+            spec: Estimator specification declaring ``target_estimand`` and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
-    def _fit_asymptotic(self, record: SeriesRecord, *, m: int | None, taper: str) -> EstimateResult:
+    def _fit_asymptotic(
+        self,
+        record: SeriesRecord,
+        *,
+        m: int | None = None,
+        taper: str,
+        params: Mapping[str, Any] | None = None,
+    ) -> EstimateResult:
         t0 = time.perf_counter()
-        params = dict(self._spec.parameter_schema)
+        resolved_params = dict(self._spec.parameter_schema) if params is None else params
         estimand = self._spec.target_estimand
-        levels_raw = params.get("ci_levels")
+        levels_raw = resolved_params.get("ci_levels")
         ci_levels = tuple(float(x) for x in levels_raw) if levels_raw is not None else (0.95,)
         try:
+            m_arg = m if m is not None else _resolve_spectral_m(int(record.values.size), resolved_params)
             d = _as_target_estimand(
-                _log_periodogram_regression_d(record.values, m=m, taper=taper), estimand
+                _log_periodogram_regression_d(record.values, m=m_arg, taper=taper), estimand
             )
             dt = time.perf_counter() - t0
             if d is None or not np.isfinite(d):
@@ -144,7 +175,7 @@ class GPHEstimator(BaseEstimator):
                     estimator_version=self.VERSION,
                 )
             n = int(record.values.size)
-            m_eff = min(max(2, int(n**0.5)) if m is None else int(m), n // 2 - 1)
+            m_eff = min(max(2, int(n**0.5)) if m_arg is None else int(m_arg), n // 2 - 1)
             j = np.arange(1, m_eff + 1, dtype=float)
             x_reg = np.log(4.0 * np.sin(np.pi * j / n) ** 2)
             sxx = float(np.sum((x_reg - float(np.mean(x_reg))) ** 2))
@@ -184,7 +215,7 @@ class GPHEstimator(BaseEstimator):
                     "n_bootstrap": 0,
                     "ci_available_levels": tuple(a for a, _, _ in cis),
                     "ci_unavailable_reason": None if cis else "no_valid_levels",
-                    "m": m,
+                    "m": m_arg,
                     "taper": taper,
                     "regression_slope_multiplier": -1.0,
                     "point_clipped": False,
@@ -205,17 +236,28 @@ class GPHEstimator(BaseEstimator):
             )
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate memory parameter ``d`` (or mapped ``H`` / ``beta``) by GPH regression.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` with bootstrap or asymptotic normal CIs.
+        """
         params = dict(self._spec.parameter_schema)
         taper = str(params.get("taper", "none")) or "none"
-        m = int(params["m"]) if params.get("m") is not None else None
         ci_method = str(params.get("ci_method", "percentile")).lower()
         if ci_method == "asymptotic":
-            return self._fit_asymptotic(record, m=m, taper=taper)
+            return self._fit_asymptotic(record, taper=taper, params=params)
         estimand = self._spec.target_estimand
+        resolved_m: dict[str, int | None] = {"value": None}
 
         def _gph_stat(z: np.ndarray) -> float | None:
+            m_eff = _resolve_spectral_m(int(z.size), params)
+            if z is record.values:
+                resolved_m["value"] = m_eff
             return _as_target_estimand(
-                _log_periodogram_regression_d(z, m=m, taper=taper), estimand
+                _log_periodogram_regression_d(z, m=m_eff, taper=taper), estimand
             )
 
         result = fit_with_block_bootstrap(
@@ -232,7 +274,7 @@ class GPHEstimator(BaseEstimator):
             result,
             diagnostics={
                 **result.diagnostics,
-                "m": m,
+                "m": resolved_m["value"],
                 "taper": taper,
                 "regression_slope_multiplier": -1.0,
                 "point_clipped": False,
@@ -254,6 +296,20 @@ def _whittle_profile_negloglik(d: float, lam: np.ndarray, i_per: np.ndarray) -> 
         return 1e12
     f = sig2 * h  # i_per uses |FFT|²/n, so its profiled scale has no 2*pi divisor.
     return float(np.mean(np.log(f) + i_per / f))
+
+
+def _whittle_arfima_from_spectrum(lam: np.ndarray, i_per: np.ndarray) -> float | None:
+    # Minimise the profiled Gaussian Whittle negative log-likelihood directly from
+    # a precomputed frequency grid and periodogram so callers avoid repeated FFTs.
+    res = minimize_scalar(
+        _whittle_profile_negloglik,
+        args=(lam, i_per),
+        bounds=(-0.49, 0.49),
+        method="bounded",
+    )
+    if not res.success or not np.isfinite(res.fun):
+        return None
+    return float(np.clip(res.x, -0.499, 0.499))
 
 
 def _whittle_arfima_d(x: np.ndarray, *, m: int | None = None) -> float | None:
@@ -279,15 +335,7 @@ def _whittle_arfima_d(x: np.ndarray, *, m: int | None = None) -> float | None:
     fft = np.fft.rfft(x)
     i_per = (np.abs(fft[1 : m + 1]) ** 2) / n
     i_per = np.maximum(i_per, 1e-20)
-    res = minimize_scalar(
-        _whittle_profile_negloglik,
-        args=(lam, i_per),
-        bounds=(-0.49, 0.49),
-        method="bounded",
-    )
-    if not res.success or not np.isfinite(res.fun):
-        return None
-    return float(np.clip(res.x, -0.499, 0.499))
+    return _whittle_arfima_from_spectrum(lam, i_per)
 
 
 def _local_whittle_objective(d: float, lam: np.ndarray, i_per: np.ndarray) -> float:
@@ -340,19 +388,33 @@ class PeriodogramRegressionEstimator(BaseEstimator):
     VERSION = "0.4.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the periodogram regression estimator.
+
+        Args:
+            spec: Estimator specification declaring ``target_estimand`` and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate long-memory parameter via log-periodogram OLS regression.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         taper = str(params.get("taper", "none")) or "none"
         estimand = self._spec.target_estimand
 
         def stat(z: np.ndarray) -> float | None:
-            m = int(params["m"]) if params.get("m") is not None else None
+            m = _resolve_spectral_m(int(z.size), params)
             return _as_target_estimand(_log_periodogram_regression_d(z, m=m, taper=taper), estimand)
 
         return fit_with_block_bootstrap(
@@ -379,19 +441,33 @@ class PeriodogramBetaEstimator(BaseEstimator):
     VERSION = "0.2.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the spectral-exponent periodogram estimator.
+
+        Args:
+            spec: Estimator specification declaring ``spectral_exponent_beta``.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate low-frequency spectral slope ``beta = 2d``.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
         taper = str(params.get("taper", "none")) or "none"
         estimand = self._spec.target_estimand
 
         def stat(z: np.ndarray) -> float | None:
-            m = int(params["m"]) if params.get("m") is not None else None
+            m = _resolve_spectral_m(int(z.size), params)
             return _as_target_estimand(_log_periodogram_regression_d(z, m=m, taper=taper), estimand)
 
         return fit_with_block_bootstrap(
@@ -410,18 +486,32 @@ class WhittleMLEEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the Gaussian Whittle MLE estimator.
+
+        Args:
+            spec: Estimator specification declaring ``target_estimand`` and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Fit bounded ARFIMA(0, d, 0) Gaussian Whittle MLE to ``record``.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` including native-``d`` diagnostics.
+        """
         params = dict(self._spec.parameter_schema)
         estimand = self._spec.target_estimand
 
         def stat(z: np.ndarray) -> float | None:
-            m = int(params["m"]) if params.get("m") is not None else None
+            m = _resolve_spectral_m(int(z.size), params)
             return _as_target_estimand(_whittle_arfima_d(z, m=m), estimand)
 
         result = fit_with_block_bootstrap(
@@ -444,18 +534,32 @@ class ModifiedLocalWhittleEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the local Whittle estimator.
+
+        Args:
+            spec: Estimator specification declaring ``target_estimand`` and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Fit Robinson-type profile local Whittle estimator to ``record``.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` including native-``d`` diagnostics.
+        """
         params = dict(self._spec.parameter_schema)
         estimand = self._spec.target_estimand
 
         def stat(z: np.ndarray) -> float | None:
-            m = int(params["m"]) if params.get("m") is not None else None
+            m = _resolve_spectral_m(int(z.size), params)
             return _as_target_estimand(_modified_local_whittle_d(z, m=m), estimand)
 
         result = fit_with_block_bootstrap(

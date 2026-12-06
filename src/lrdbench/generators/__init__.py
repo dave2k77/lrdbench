@@ -1,3 +1,5 @@
+"""Synthetic stochastic process generators for LRD and short-memory benchmarks."""
+
 from lrdbench.generators.arfima import ARFIMAGenerator
 from lrdbench.generators.fbm import FBMGenerator
 from lrdbench.generators.fgn import FGNGenerator

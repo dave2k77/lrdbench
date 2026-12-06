@@ -16,6 +16,10 @@ contamination:
     - name: level_shift
       params:
         shift: [0.75]
+    - name: step_change
+      params:
+        shift: [0.75]
+        position: [0.5]
     - name: outliers
       params:
         rate: [0.01, 0.05]

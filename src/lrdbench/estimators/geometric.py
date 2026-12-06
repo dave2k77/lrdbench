@@ -1,3 +1,5 @@
+"""Geometric Hurst and fractal-dimension estimators (Higuchi and Generalised Hurst)."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -147,7 +149,14 @@ def _fit_geometric(
         )
     raw_center = spec.parameter_schema.get("center_increments", False)
     if not isinstance(raw_center, bool):
-        raise ValueError("center_increments must be a boolean")
+        return EstimateResult(
+            record_id=record.record_id,
+            estimator_name=spec.name,
+            point=None,
+            valid=False,
+            failure_reason="center_increments_must_be_boolean",
+            estimator_version=version,
+        )
     center_increments = raw_center
 
     def from_increments(z: np.ndarray) -> float | None:
@@ -200,13 +209,27 @@ class HiguchiEstimator(BaseEstimator):
     VERSION = "0.4.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the Higuchi estimator from its manifest specification.
+
+        Args:
+            spec: Estimator specification declaring name and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate ``H = 2 - D`` from the Higuchi curve length scaling.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult` including ``fractal_dimension`` diagnostic.
+        """
         params = dict(self._spec.parameter_schema)
 
         def stat(z: np.ndarray) -> float | None:
@@ -248,13 +271,27 @@ class GHEEstimator(BaseEstimator):
     VERSION = "0.3.0"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the Generalised Hurst Estimator from its manifest specification.
+
+        Args:
+            spec: Estimator specification declaring name and parameters.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Estimate ``H(q)`` from the scaling of ``q``-th absolute path increments.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         params = dict(self._spec.parameter_schema)
 
         def stat(z: np.ndarray) -> float | None:

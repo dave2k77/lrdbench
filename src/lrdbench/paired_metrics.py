@@ -39,6 +39,25 @@ def stress_pair_rows(
     stratum_key: tuple[tuple[str, Any], ...],
     interval: Callable[[EstimateResult, float], tuple[float, float] | None],
 ) -> list[MetricValue]:
+    """Evaluate a paired clean-vs-contaminated metric for a stressed record.
+
+    Args:
+        run_id: Benchmark run identifier.
+        record: Contaminated child :class:`SeriesRecord`.
+        estimator_spec: Estimator specification declaring ``target_estimand``.
+        est: Estimate on the contaminated record, or ``None``.
+        clean_estimate: Estimate on the matching clean baseline record, or ``None``.
+        ms: Paired metric specification (drift, collapse, error inflation, ratio).
+        stratum: Stratum dictionary copied onto emitted :class:`MetricValue` rows.
+        stratum_key: Canonical sorted tuple key for paired aggregation.
+        interval: Callable extracting ``(ci_low, ci_high)`` for a nominal level.
+
+    Returns:
+        List of emitted :class:`MetricValue` rows (never zero-filled when missing).
+
+    Raises:
+        ValueError: If ``ms.name`` is not a supported paired stress metric.
+    """
     metadata: dict[str, Any] = {
         "stratum_key": stratum_key,
         "contamination_operator": record.annotations.get("contamination_operator"),
@@ -140,7 +159,16 @@ def stress_pair_rows(
 def aggregate_paired_mae_ratio(
     run_id: str, rows: list[MetricValue], epsilon: float
 ) -> list[MetricValue]:
-    """Equal-weight available stratum mean errors, then divide; retain zero-error strata."""
+    """Equal-weight available stratum mean errors, then divide; retain zero-error strata.
+
+    Args:
+        run_id: Benchmark run identifier.
+        rows: Per-series placeholder rows generated for ``paired_mae_ratio``.
+        epsilon: Minimum clean MAE denominator threshold below which ratios are nulled.
+
+    Returns:
+        Combined stratum-level and ``balanced_global`` ``paired_mae_ratio`` rows.
+    """
     grouped: dict[tuple[str, str], list[MetricValue]] = {}
     for row in rows:
         grouped.setdefault((row.estimator_name, repr(row.metadata["stratum_key"])), []).append(row)

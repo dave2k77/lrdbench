@@ -1,3 +1,5 @@
+"""Shared fitting wrapper with deterministic block-bootstrap confidence intervals."""
+
 from __future__ import annotations
 
 import time
@@ -26,38 +28,62 @@ def fit_with_block_bootstrap(
     bootstrap_statistic: Callable[[np.ndarray], float | None] | None = None,
     unbounded_hurst: bool = False,
 ) -> EstimateResult:
-    """Run point estimate plus optional circular block-bootstrap CIs."""
+    """Run point estimate plus optional circular block-bootstrap CIs.
+
+    Args:
+        record: Input :class:`SeriesRecord` to evaluate.
+        spec: Estimator specification declaring name and CI settings.
+        statistic: Callable mapping a 1-D series array to a scalar estimate or ``None``.
+        estimator_version: Estimator implementation version recorded on results.
+        failure_reason: Explicit failure tag returned when ``statistic`` returns invalid/``None``.
+        seed_offset: Integer domain offset mixed into deterministic bootstrap seeding.
+        bootstrap_values: Optional alternative 1-D array resampled during bootstrap
+            (e.g. first differences when point estimation runs on integrated paths).
+        bootstrap_statistic: Optional statistic applied to resampled blocks (defaults to ``statistic``).
+        unbounded_hurst: Attach unclipped range diagnostics comparing points to ``[0, 1]``.
+
+    Returns:
+        Populated :class:`EstimateResult` capturing point, CIs, runtime, and diagnostics.
+        Invalid parameter configurations (e.g. negative ``n_bootstrap``) and fitting
+        exceptions are captured explicitly as ``EstimateResult(valid=False)``.
+    """
     t0 = time.perf_counter()
     params = dict(spec.parameter_schema)
-    default_n_boot = 200 if spec.supports_ci else 0
-    n_boot = int(params.get("n_bootstrap", default_n_boot))
-    ci_method_raw = str(params.get("ci_method", "percentile")).lower()
-    if ci_method_raw not in {"percentile", "circular_block_bootstrap", "basic"}:
-        raise ValueError(f"unsupported ci_method: {ci_method_raw!r}")
-    resample_values = record.values if bootstrap_values is None else bootstrap_values
-    resample_statistic = statistic if bootstrap_statistic is None else bootstrap_statistic
-    block_len = int(params.get("bootstrap_block_len", 0)) or max(4, resample_values.size // 10)
-    levels_raw = params.get("ci_levels")
-    ci_levels = tuple(float(x) for x in levels_raw) if levels_raw is not None else (0.95,)
-    base_name = str(params.get("_base_estimator_name", spec.name)).split("::", 1)[0]
-    record_seed = 0
-    if record.provenance is not None and record.provenance.seed is not None:
-        record_seed = int(record.provenance.seed)
-    boot_seed = derive_seed(record_seed, "estimator_bootstrap", base_name, int(seed_offset))
-    rng = np.random.default_rng(boot_seed)
-
     try:
+        default_n_boot = 200 if spec.supports_ci else 0
+        n_boot = int(params.get("n_bootstrap", default_n_boot))
+        if n_boot < 0:
+            raise ValueError(f"n_bootstrap must be >= 0, got {n_boot}")
+        ci_method_raw = str(params.get("ci_method", "percentile")).lower()
+        if ci_method_raw not in {"percentile", "circular_block_bootstrap", "basic"}:
+            raise ValueError(f"unsupported ci_method: {ci_method_raw!r}")
+        resample_values = record.values if bootstrap_values is None else bootstrap_values
+        resample_statistic = statistic if bootstrap_statistic is None else bootstrap_statistic
+        raw_bl = int(params.get("bootstrap_block_len", 0))
+        if raw_bl < 0:
+            raise ValueError(f"bootstrap_block_len must be >= 0, got {raw_bl}")
+        block_len = raw_bl or max(4, resample_values.size // 10)
+        levels_raw = params.get("ci_levels")
+        ci_levels = tuple(float(x) for x in levels_raw) if levels_raw is not None else (0.95,)
+        base_name = str(params.get("_base_estimator_name", spec.name)).split("::", 1)[0]
+        record_seed = 0
+        if record.provenance is not None and record.provenance.seed is not None:
+            record_seed = int(record.provenance.seed)
+        boot_seed = derive_seed(record_seed, "estimator_bootstrap", base_name, int(seed_offset))
+        rng = np.random.default_rng(boot_seed)
+
         point = statistic(record.values)
-        dt = time.perf_counter() - t0
+        point_dt = time.perf_counter() - t0
         if point is None or not np.isfinite(point):
             return EstimateResult(
                 record_id=record.record_id,
                 estimator_name=spec.name,
                 point=None,
-                runtime_seconds=dt,
+                runtime_seconds=point_dt,
                 valid=False,
                 failure_reason=failure_reason,
                 estimator_version=estimator_version,
+                point_runtime_seconds=point_dt,
             )
 
         bootstrap_diagnostics: dict[str, object] = {}
@@ -81,6 +107,7 @@ def fit_with_block_bootstrap(
             if abs(a - 0.95) < 1e-9:
                 ci_low, ci_high = lo, hi
                 break
+        total_dt = time.perf_counter() - t0
 
         diag: dict[str, object] = {
             "ci_method": "circular_block_bootstrap_basic"
@@ -105,12 +132,12 @@ def fit_with_block_bootstrap(
         }
         warnings: tuple[str, ...] = ("bootstrap_draws_discarded",) if samples.size < n_boot else ()
         if unbounded_hurst:
-            outside = not 0.0 < point < 1.0
+            outside = not (0.0 <= float(point) <= 1.0)
             diag.update(
                 point_clipped=False,
                 outside_nominal_hurst_range=outside,
                 bootstrap_points_outside_nominal_hurst_range=int(
-                    np.count_nonzero((samples <= 0.0) | (samples >= 1.0))
+                    np.count_nonzero((samples < 0.0) | (samples > 1.0))
                 ),
                 input_interpretation="stationary_increment_scaling_proxy",
                 method_parameters=params,
@@ -123,12 +150,13 @@ def fit_with_block_bootstrap(
             point=float(point),
             ci_low=ci_low,
             ci_high=ci_high,
-            runtime_seconds=dt,
+            runtime_seconds=total_dt,
             valid=True,
             estimator_version=estimator_version,
             diagnostics=diag,
             warnings=warnings,
             bootstrap_cis=cis,
+            point_runtime_seconds=point_dt,
         )
     except Exception as exc:  # noqa: BLE001
         dt = time.perf_counter() - t0

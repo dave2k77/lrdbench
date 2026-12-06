@@ -129,3 +129,95 @@ def test_validate_output_command_rejects_incomplete_run_directory(tmp_path: Path
     assert captured.out == ""
     assert f"output_invalid={tmp_path}" in captured.err
     assert "missing required file: tables/run_summary.csv" in captured.err
+
+
+def test_run_sharded_fit_only_then_evaluate_from_cache_and_cli_conflicts(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    manifest = tmp_path / "mini.yaml"
+    cache_dir = tmp_path / "shared_cache"
+    manifest.write_text(
+        "\n".join(
+            [
+                "manifest_id: cli_shard_demo",
+                "name: cli_shard_demo",
+                "mode: ground_truth",
+                "source:",
+                "  type: generator_grid",
+                "  generators:",
+                "    - family: fGn",
+                "      params:",
+                "        H: [0.5, 0.7]",
+                "        n: [64]",
+                "      replicates: 1",
+                "estimators:",
+                "  - name: RS",
+                "    family: temporal",
+                "    target_estimand: hurst_scaling_proxy",
+                "    params: {n_bootstrap: 0}",
+                "  - name: DFA",
+                "    family: temporal",
+                "    target_estimand: hurst_scaling_proxy",
+                "    params: {n_bootstrap: 0}",
+                "metrics: [mae, runtime]",
+                "seeds: {global_seed: 17}",
+                "report:",
+                f"  export_root: {tmp_path / 'reports'}",
+                "  formats: [csv]",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    assert main(["run", str(manifest), "--dry-run", "--estimators", "RS"]) == 0
+    out_dry = capsys.readouterr().out
+    assert "n_estimators=1" in out_dry
+    assert "n_fit_jobs=2" in out_dry
+
+    assert main(
+        ["run", str(manifest), "--estimators", "RS", "--shard", "1/2", "--fit-only", "--cache-dir", str(cache_dir)]
+    ) == 0
+    assert "n_estimates=1" in capsys.readouterr().out
+
+    # Incomplete cache fails loudly under --evaluate-from-cache
+    assert (
+        main(
+            ["run", str(manifest), "--estimators", "RS", "--evaluate-from-cache", "--cache-dir", str(cache_dir)]
+        )
+        == 2
+    )
+    assert "missing" in capsys.readouterr().err
+
+    assert main(
+        ["run", str(manifest), "--estimators", "RS", "--shard", "2/2", "--fit-only", "--cache-dir", str(cache_dir)]
+    ) == 0
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "run",
+                str(manifest),
+                "--estimators",
+                "RS",
+                "--evaluate-from-cache",
+                "--cache-dir",
+                str(cache_dir),
+                "--executor",
+                "thread",
+                "--max-workers",
+                "2",
+            ]
+        )
+        == 0
+    )
+    eval_out = capsys.readouterr().out
+    assert "result_store=" in eval_out
+
+    assert main(["run", str(manifest), "--fit-only", "--evaluate-from-cache", "--cache-dir", str(cache_dir)]) == 2
+    capsys.readouterr()
+    assert main(["run", str(manifest), "--shard", "1/2"]) == 2
+    capsys.readouterr()
+    assert main(["run", str(manifest), "--estimators", "NoSuchEstimator"]) == 2
+    capsys.readouterr()

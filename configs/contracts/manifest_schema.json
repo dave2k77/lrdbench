@@ -59,6 +59,10 @@
                 "type": "array",
                 "items": { "type": "number" }
               },
+              "time_axis": {
+                "type": "array",
+                "items": { "type": "number" }
+              },
               "metadata": { "type": "object" }
             }
           }
@@ -200,6 +204,7 @@
       "type": "object",
       "properties": {
         "max_workers": { "type": "integer", "minimum": 1 },
+        "executor": { "type": "string", "enum": ["thread", "process"] },
         "estimate_cache_dir": { "type": "string" },
         "cache_read": { "type": "boolean" },
         "cache_write": { "type": "boolean" }

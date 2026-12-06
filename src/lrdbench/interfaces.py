@@ -1,3 +1,5 @@
+"""Abstract base classes defining the core lrdbench extension contracts."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -153,7 +155,18 @@ class BasePreprocessing(ABC):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
-        """Apply preprocessing to ``record`` and return a new record."""
+        """Apply preprocessing to ``record`` and return a new record.
+
+        Args:
+            record: Input time-series record.
+            params: Operator-specific hyperparameters.
+            seed: Optional deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+            new_record_id: Identifier assigned to the returned record.
+
+        Returns:
+            Preprocessed :class:`SeriesRecord`.
+        """
         raise NotImplementedError
 
 
@@ -185,6 +198,19 @@ class BaseEstimator(ABC):
         """
         raise NotImplementedError
 
+    def fit_batch(self, records: Sequence[SeriesRecord]) -> list[EstimateResult]:
+        """Compute estimates for a sequence of records.
+
+        Subclasses supporting vectorized or GPU batch inference can override
+        this method; the default implementation calls :meth:`fit` sequentially.
+        Args:
+            records: Sequence of input time-series records to estimate.
+
+        Returns:
+            List of :class:`EstimateResult` objects aligned to ``records``.
+        """
+        return [self.fit(record) for record in records]
+
 
 class BaseEvaluator(ABC):
     """Abstract base for mode-specific metric evaluation.
@@ -199,6 +225,8 @@ class BaseEvaluator(ABC):
         manifest: BenchmarkManifest,
         records: Sequence[SeriesRecord],
         estimates: Sequence[EstimateResult],
+        *,
+        run_id: str | None = None,
     ) -> MetricBundle:
         """Evaluate all admissible metrics for the current benchmark mode.
 
@@ -225,6 +253,8 @@ class BaseLeaderboardBuilder(ABC):
         self,
         manifest: BenchmarkManifest,
         metrics: MetricBundle,
+        *,
+        run_id: str | None = None,
     ) -> tuple[Any, ...]:
         """Build leaderboard rows from the evaluated metric bundle.
 
@@ -254,6 +284,9 @@ class BaseReporter(ABC):
         *,
         report_spec: ReportSpec,
         run_id: str,
+        extra_artefacts: Sequence[Any] = (),
+        estimates: Sequence[EstimateResult] = (),
+        records: Sequence[SeriesRecord] = (),
     ) -> ReportBundle:
         """Generate all requested report artefacts.
 
@@ -281,35 +314,64 @@ class BaseResultStore(ABC):
 
     @abstractmethod
     def write_run_metadata(self, manifest: BenchmarkManifest, run_id: str) -> None:
-        """Persist manifest metadata and environment snapshot."""
+        """Persist manifest metadata and environment snapshot.
+
+        Args:
+            manifest: Validated benchmark manifest.
+            run_id: Unique benchmark run identifier.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def write_records(self, records: Sequence[SeriesRecord]) -> None:
-        """Persist the materialised source records."""
+        """Persist the materialised source records.
+
+        Args:
+            records: Sequence of input and transformed :class:`SeriesRecord` objects.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def write_estimates(self, estimates: Sequence[EstimateResult]) -> None:
-        """Persist all estimator outputs."""
+        """Persist all estimator outputs.
+
+        Args:
+            estimates: Sequence of fitted :class:`EstimateResult` objects.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def write_metrics(self, metrics: MetricBundle) -> None:
-        """Persist evaluated metrics."""
+        """Persist evaluated metrics.
+
+        Args:
+            metrics: Evaluated :class:`MetricBundle`.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def write_leaderboards(self, rows: Sequence[Any]) -> None:
-        """Persist leaderboard rows."""
+        """Persist leaderboard rows.
+
+        Args:
+            rows: Sequence of leaderboard row objects.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def write_artefacts(self, rows: Sequence[Any]) -> None:
-        """Persist report artefact metadata."""
+        """Persist report artefact metadata.
+
+        Args:
+            rows: Sequence of :class:`ArtefactRecord` entries.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def finalise(self) -> str:
-        """Close the store and return the root path or identifier."""
+        """Close the store and return the root path or identifier.
+
+        Returns:
+            Resolved path or identifier for the written store.
+        """
         raise NotImplementedError

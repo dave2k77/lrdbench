@@ -5,11 +5,21 @@ import pytest
 
 from lrdbench.defaults import build_default_generator_registry
 from lrdbench.enums import SourceType
-from lrdbench.generators._signal import simulate_fou, simulate_mrw
+from lrdbench.generators._signal import (
+    fgn_autocovariance,
+    simulate_fbm,
+    simulate_fgn,
+    simulate_fou,
+    simulate_mrw,
+    simulate_multitimescale,
+)
+from lrdbench.generators.fbm import FBMGenerator
+from lrdbench.generators.fgn import FGNGenerator
 from lrdbench.generators.fou import FOUGenerator
 from lrdbench.generators.mrw import MRWGenerator
-from lrdbench.generators.nonstationary_lrd import NonstationaryLRDGenerator
+from lrdbench.generators.nonstationary_lrd import NonstationaryLRDGenerator, _qsoc_state
 from lrdbench.strata import stratum_from_record
+from lrdbench.validation import truth_for
 
 
 def test_default_generator_registry_lists_mrw_and_fou() -> None:
@@ -186,3 +196,99 @@ def test_nonstationary_lrd_rejects_method_and_nonstationary_ar_phi() -> None:
         manifest_id="m",
     )
     assert rec.annotations["arfima_method"] == "cholesky"
+
+
+def test_generators_default_to_davies_harte_and_exact_continuous() -> None:
+    fgn_gen = FGNGenerator()
+    fbm_gen = FBMGenerator()
+    fou_gen = FOUGenerator()
+    assert fgn_gen.version == "0.3.0"
+    assert fbm_gen.version == "0.3.0"
+    assert fou_gen.version == "0.3.0"
+
+    r_fgn = fgn_gen.generate(record_id="fgn_d", params={"n": 64, "H": 0.7}, seed=11, manifest_id="m")
+    r_fbm = fbm_gen.generate(record_id="fbm_d", params={"n": 64, "H": 0.7}, seed=11, manifest_id="m")
+    r_fou = fou_gen.generate(
+        record_id="fou_d", params={"n": 64, "H": 0.7, "theta": 0.2}, seed=11, manifest_id="m"
+    )
+    assert r_fgn.annotations["simulation_method"] == "davies_harte"
+    assert r_fbm.annotations["simulation_method"] == "davies_harte"
+    assert r_fou.annotations["simulation_method"] == "exact_continuous"
+
+    with pytest.raises(ValueError, match="method"):
+        simulate_fgn(16, 0.7, np.random.default_rng(1), method="bad")
+    with pytest.raises(ValueError, match="method"):
+        simulate_fbm(16, 0.7, np.random.default_rng(1), method="bad")
+
+
+def test_davies_harte_fgn_and_fbm_match_theoretical_covariance_and_n2() -> None:
+    rng = np.random.default_rng(99)
+    path_n2 = simulate_fbm(2, 0.75, rng, sigma=2.5, method="davies_harte")
+    assert path_n2.shape == (2,)
+    assert path_n2[0] == 0.0
+    assert np.isfinite(path_n2).all()
+
+    n, hurst, sigma, trials = 24, 0.75, 1.5, 3000
+    fgn_draws = np.array(
+        [
+            simulate_fgn(n, hurst, np.random.default_rng(1000 + i), sigma=sigma, method="davies_harte")
+            for i in range(trials)
+        ]
+    )
+    emp_fgn = (fgn_draws.T @ fgn_draws) / trials
+    gamma = (sigma**2) * fgn_autocovariance(hurst, n)
+    lags = np.abs(np.arange(n)[:, None] - np.arange(n)[None, :])
+    np.testing.assert_allclose(emp_fgn, gamma[lags], rtol=0.1, atol=0.12)
+
+    fbm_draws = np.array(
+        [
+            simulate_fbm(n + 1, hurst, np.random.default_rng(5000 + i), sigma=sigma, method="davies_harte")[1:]
+            for i in range(trials)
+        ]
+    )
+    emp_fbm = (fbm_draws.T @ fbm_draws) / trials
+    idx = np.arange(1, n + 1, dtype=float)
+    ii, jj = np.meshgrid(idx, idx, indexing="ij")
+    fbm_cov = (sigma**2) * 0.5 * (ii ** (2 * hurst) + jj ** (2 * hurst) - np.abs(ii - jj) ** (2 * hurst))
+    np.testing.assert_allclose(emp_fbm, fbm_cov, rtol=0.12, atol=0.35)
+
+
+def test_mrw_and_multitimescale_validate_sigma_and_nonstationary_lrd_class() -> None:
+    rng = np.random.default_rng(3)
+    for sim in (simulate_mrw, lambda n, _h, r, **kw: simulate_multitimescale(n, r, **kw)):
+        with pytest.raises(ValueError, match="sigma"):
+            sim(32, 0.7, rng, sigma=0.0)
+        with pytest.raises(ValueError, match="sigma"):
+            sim(32, 0.7, rng, sigma=float("nan"))
+
+    with pytest.raises(ValueError, match="kappa \\+ dissipation"):
+        _qsoc_state(
+            32,
+            rng,
+            kappa=1.5,
+            dissipation=0.6,
+            drive_amplitude=0.03,
+            noise_scale=0.08,
+            drive_period=None,
+        )
+    with pytest.raises(ValueError, match="kappa \\+ dissipation"):
+        _qsoc_state(
+            32,
+            rng,
+            kappa=0.0,
+            dissipation=0.0,
+            drive_amplitude=0.03,
+            noise_scale=0.08,
+            drive_period=None,
+        )
+
+    gen = NonstationaryLRDGenerator()
+    for case, expected_cls in (("pure_short", 0.0), ("short_qsoc", 0.0), ("pure_lrd", 1.0), ("lrd_qsoc", 1.0)):
+        rec = gen.generate(
+            record_id=f"cls_{case}",
+            params={"case": case, "H": 0.75, "n": 64},
+            seed=7,
+            manifest_id="m",
+        )
+        cls_truth = truth_for(rec, "lrd_class")
+        assert cls_truth is not None and cls_truth.target_value == expected_cls

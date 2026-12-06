@@ -1,3 +1,5 @@
+"""Additive heavy-tailed Student-t noise contamination operator."""
+
 from __future__ import annotations
 
 import math
@@ -27,14 +29,17 @@ class HeavyTailNoiseContamination(BaseContamination):
 
     @property
     def name(self) -> str:
+        """Registry identifier for heavy-tail additive noise."""
         return "heavy_tail_noise"
 
     @property
     def family(self) -> str:
+        """Broad contamination family (``'heavy_tail'``)."""
         return "heavy_tail"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -46,6 +51,21 @@ class HeavyTailNoiseContamination(BaseContamination):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Add calibrated Student-t noise to ``record.values``.
+
+        Args:
+            record: Clean input :class:`SeriesRecord`.
+            params: Operator parameters (``scale``, ``df``/``alpha``, ``normalization``, ``center``).
+            seed: Deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+            new_record_id: Identifier assigned to the contaminated record.
+
+        Returns:
+            Contaminated :class:`SeriesRecord`.
+
+        Raises:
+            ValueError: If ``df``, ``scale``, or ``normalization`` parameters are invalid.
+        """
         x = np.asarray(record.values, dtype=float)
         df = float(params.get("df", params.get("alpha", 5.0)))
         scale = float(params["scale"])

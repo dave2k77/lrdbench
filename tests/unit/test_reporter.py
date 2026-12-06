@@ -663,3 +663,75 @@ def test_reporter_stress_mode_without_pair_metrics_writes_contract_headers(tmp_p
         if not err.startswith("missing required file: raw/")
     ]
     assert non_raw_errors == []
+    assert not (tables / "correction_metrics.csv").exists()
+
+
+def test_reporter_indexes_extra_artefacts_and_counts_failures_from_estimates(
+    tmp_path: Path,
+) -> None:
+    from lrdbench.schema import ArtefactRecord, EstimateResult
+
+    manifest = BenchmarkManifest(
+        manifest_id="report_extra_art",
+        name="report extra",
+        mode=BenchmarkMode.GROUND_TRUTH,
+        source_spec={"type": "generator_grid"},
+    )
+    ml_file = tmp_path / "reports" / "run_extra" / "ml_models" / "toy.pkl"
+    ml_file.parent.mkdir(parents=True, exist_ok=True)
+    ml_file.write_bytes(b"weights")
+    extra = (
+        ArtefactRecord(
+            artefact_id="run_extra_ml_model_toy",
+            run_id="run_extra",
+            artefact_type="ml_model",
+            format="pkl",
+            path=str(ml_file.as_posix()),
+            hash="abc123",
+        ),
+    )
+    metrics = MetricBundle(
+        per_series=(),
+        aggregate=(
+            MetricValue(
+                run_id="run_extra",
+                record_id=None,
+                estimator_name="Toy",
+                metric_name="coverage",
+                value=0.8,
+                stratum={"process_family": "fGn"},
+                metadata={"nominal": 0.95},
+            ),
+        ),
+    )
+    estimates = (
+        EstimateResult(record_id="r1", estimator_name="Toy", point=0.7, valid=True),
+        EstimateResult(
+            record_id="r2", estimator_name="Toy", point=None, valid=False, failure_reason="bad"
+        ),
+    )
+    bundle = SimpleHtmlCsvReporter().build(
+        manifest,
+        metrics,
+        (),
+        report_spec=ReportSpec(
+            formats=("html", "csv"),
+            leaderboards=(),
+            export_root=str(tmp_path / "reports"),
+        ),
+        run_id="run_extra",
+        extra_artefacts=extra,
+        estimates=estimates,
+    )
+    run_dir = Path(bundle.summary_table_path or "").parent.parent
+    art_index = pd.read_csv(run_dir / "artefacts" / "artefact_index.csv")
+    assert "ml_model" in set(art_index["artefact_type"])
+
+    unc_rows = pd.read_csv(run_dir / "tables" / "uncertainty_calibration.csv")
+    assert "stratum_json" in unc_rows.columns
+    assert json.loads(unc_rows.loc[0, "stratum_json"]) == {"process_family": "fGn"}
+
+    failure_rows = pd.read_csv(run_dir / "tables" / "failures.csv")
+    assert failure_rows.loc[0, "n_validity_observations"] == 2
+    assert failure_rows.loc[0, "n_invalid_estimates"] == 1
+    assert failure_rows.loc[0, "invalid_rate"] == pytest.approx(0.5)

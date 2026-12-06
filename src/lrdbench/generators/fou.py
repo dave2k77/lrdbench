@@ -1,3 +1,5 @@
+"""Fractional Ornstein-Uhlenbeck (fOU) stationary mean-reverting process generator."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -25,11 +27,13 @@ class FOUGenerator(BaseGenerator):
 
     @property
     def family(self) -> str:
+        """Generator family key (``'fOU'``)."""
         return "fOU"
 
     @property
     def version(self) -> str:
-        return "0.2.0"
+        """Implementation version string."""
+        return "0.3.0"
 
     def generate(
         self,
@@ -39,13 +43,25 @@ class FOUGenerator(BaseGenerator):
         seed: int | None,
         manifest_id: str | None,
     ) -> SeriesRecord:
+        """Generate a stationary fOU series declaring Hurst and ``timescale_tau`` truths.
+
+        Args:
+            record_id: Deterministic record identifier.
+            params: Generator parameters (``n``, ``H``, ``theta``, optional ``sigma``,
+                ``dt``, ``burnin``, ``method``).
+            seed: Deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+
+        Returns:
+            Populated :class:`SeriesRecord`.
+        """
         n = int(params["n"])
         hurst = float(params["H"])
         theta = float(params["theta"])
         sigma = float(params.get("sigma", 1.0))
         dt = float(params.get("dt", 1.0))
         burnin = int(params["burnin"]) if params.get("burnin") is not None else None
-        method = str(params.get("method", "euler"))
+        method = str(params.get("method", "exact_continuous"))
         rng = np.random.default_rng(seed)
         x = simulate_fou(
             n,

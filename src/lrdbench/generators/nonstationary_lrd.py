@@ -1,3 +1,5 @@
+"""Nonstationary-vs-LRD confocal benchmark generator with latent oracle components."""
+
 from __future__ import annotations
 
 import math
@@ -6,7 +8,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
+from scipy.signal import lfilter
 
+from lrdbench._numerics import standardize_1d
 from lrdbench.enums import SourceType
 from lrdbench.generators._signal import simulate_arfima_zero_d_zero
 from lrdbench.interfaces import BaseGenerator
@@ -14,8 +18,7 @@ from lrdbench.schema import ProvenanceRecord, SeriesRecord, TruthSpec
 
 
 def _standardize(x: np.ndarray, eps: float = 1e-12) -> np.ndarray:
-    x = np.asarray(x, dtype=float)
-    return (x - float(np.mean(x))) / (float(np.std(x)) + eps)
+    return standardize_1d(x, eps=eps)
 
 
 def _ar1_process(
@@ -28,21 +31,17 @@ def _ar1_process(
     phi_f = float(phi)
     if not np.isfinite(phi_f) or abs(phi_f) >= 1.0:
         raise ValueError("ar_phi must be finite with |phi| < 1 for stationary AR(1)")
-    x = np.zeros(n, dtype=float)
     if innovation == "student_t":
         burn = max(64, int(math.ceil(20.0 / max(1e-3, 1.0 - abs(phi_f)))))
         eps = rng.standard_t(df=3.0, size=n + burn)
-        cur = 0.0
-        for i in range(burn):
-            cur = phi_f * cur + eps[i]
-        x[0] = cur
-        for i in range(1, n):
-            x[i] = phi_f * x[i - 1] + eps[burn + i]
+        # Skip eps[burn] to remain bit-for-bit identical to the reference loop that
+        # discarded index ``burn`` between the warm-up pass and the sampled window.
+        used = np.concatenate((eps[:burn], eps[burn + 1 :]))
+        x = lfilter([1.0], [1.0, -phi_f], used)[burn - 1 :]
     else:
-        eps = rng.standard_normal(n)
-        x[0] = eps[0] / math.sqrt(1.0 - phi_f * phi_f)
-        for i in range(1, n):
-            x[i] = phi_f * x[i - 1] + eps[i]
+        eps = rng.standard_normal(n).copy()
+        eps[0] = eps[0] / math.sqrt(1.0 - phi_f * phi_f)
+        x = lfilter([1.0], [1.0, -phi_f], eps)
     return _standardize(x)
 
 
@@ -125,19 +124,19 @@ def _qsoc_state(
     noise_scale: float,
     drive_period: int | None,
 ) -> np.ndarray:
-    drive_period = 3 * n if drive_period is None else int(drive_period)
-    state = np.zeros(n, dtype=float)
-    drive = float(drive_amplitude) * np.sin(2.0 * np.pi * np.arange(n) / drive_period)
-    for i in range(1, n):
-        restorative = -float(kappa) * state[i - 1]
-        loss = -float(dissipation) * state[i - 1]
-        state[i] = (
-            state[i - 1]
-            + restorative
-            + loss
-            + drive[i - 1]
-            + float(noise_scale) * rng.standard_normal()
+    decay = float(kappa) + float(dissipation)
+    if not np.isfinite(decay) or not (0.0 < decay < 2.0):
+        raise ValueError(
+            "kappa + dissipation must be finite and in (0, 2) for stable QSOC state recursion"
         )
+    drive_period = 3 * n if drive_period is None else int(drive_period)
+    a = 1.0 - decay
+    drive = float(drive_amplitude) * np.sin(2.0 * np.pi * np.arange(n) / drive_period)
+    noise = float(noise_scale) * rng.standard_normal(n - 1)
+    u = np.empty(n, dtype=float)
+    u[0] = 0.0
+    u[1:] = drive[:-1] + noise
+    state = lfilter([1.0], [1.0, -a], u)
     return _standardize(state)
 
 
@@ -183,10 +182,12 @@ class NonstationaryLRDGenerator(BaseGenerator):
 
     @property
     def family(self) -> str:
+        """Generator family key (``'NonstationaryLRD'``)."""
         return "NonstationaryLRD"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return "0.2.0"
 
     def generate(
@@ -197,6 +198,22 @@ class NonstationaryLRDGenerator(BaseGenerator):
         seed: int | None,
         manifest_id: str | None,
     ) -> SeriesRecord:
+        """Generate a confounded short-memory or true-LRD nonstationary series.
+
+        Args:
+            record_id: Deterministic record identifier.
+            params: Generator parameters (``n``, ``case``, optional ``H``, ``arfima_method``,
+                gain/drift/regime/QSOC hyperparameters).
+            seed: Deterministic RNG seed.
+            manifest_id: Manifest identifier for provenance tracking.
+
+        Returns:
+            Populated :class:`SeriesRecord` with latent gain, drift, and state arrays.
+
+        Raises:
+            ValueError: If parameters violate bounds or ``'method'`` is passed instead of
+                ``'arfima_method'``.
+        """
         if "method" in params:
             raise ValueError(
                 "use 'arfima_method' instead of 'method' in NonstationaryLRD params"
@@ -384,6 +401,16 @@ class NonstationaryLRDGenerator(BaseGenerator):
             "latent_drift_std": float(np.std(drift)),
             "latent_state_std": float(np.std(state)),
         }
+        lrd_flag = 1.0 if (case == "pure_lrd" or case.startswith("lrd_")) else 0.0
+        additional_truths = (
+            TruthSpec(
+                process_family=f"{self.family}:{case}",
+                generating_params=generating_params,
+                target_estimand="lrd_class",
+                target_value=lrd_flag,
+                notes="1.0 for lrd_* / pure_lrd; 0.0 for short_* / pure_short null.",
+            ),
+        )
         return SeriesRecord(
             record_id=record_id,
             values=values,
@@ -392,6 +419,7 @@ class NonstationaryLRDGenerator(BaseGenerator):
             source_type=SourceType.SYNTHETIC,
             source_name=self.family,
             truth=truth,
+            additional_truths=additional_truths,
             annotations=annotations,
             latent_components={
                 "gain": np.asarray(gain, dtype=float),

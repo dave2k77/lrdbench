@@ -1,3 +1,5 @@
+"""Constant-offset and piecewise step-change mean-shift contamination operators."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -17,14 +19,17 @@ class LevelShiftContamination(BaseContamination):
 
     @property
     def name(self) -> str:
+        """Registry identifier for legacy constant-offset contamination."""
         return "level_shift"
 
     @property
     def family(self) -> str:
+        """Broad contamination family (``'level'``)."""
         return "level"
 
     @property
     def version(self) -> str:
+        """Implementation version string."""
         return self.VERSION
 
     def apply(
@@ -36,6 +41,18 @@ class LevelShiftContamination(BaseContamination):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Add a uniform whole-record constant shift proportional to ``std(x)``.
+
+        Args:
+            record: Clean input :class:`SeriesRecord`.
+            params: Operator parameters containing numeric ``shift``.
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance tracking.
+            new_record_id: Identifier assigned to the contaminated record.
+
+        Returns:
+            Contaminated :class:`SeriesRecord`.
+        """
         _ = seed
         x = np.asarray(record.values, dtype=float)
         shift = float(params["shift"])
@@ -59,6 +76,7 @@ class ConstantOffsetContamination(LevelShiftContamination):
 
     @property
     def name(self) -> str:
+        """Registry identifier for explicit constant-offset contamination."""
         return "constant_offset"
 
 
@@ -71,6 +89,7 @@ class StepChangeContamination(LevelShiftContamination):
 
     @property
     def name(self) -> str:
+        """Registry identifier for piecewise step-change contamination."""
         return "step_change"
 
     def apply(
@@ -82,6 +101,22 @@ class StepChangeContamination(LevelShiftContamination):
         manifest_id: str | None,
         new_record_id: str,
     ) -> SeriesRecord:
+        """Insert a nonstationary step jump at fractional index ``position``.
+
+        Args:
+            record: Clean input :class:`SeriesRecord`.
+            params: Operator parameters (``shift`` and optional ``position`` in ``(0, 1)``).
+            seed: Unused RNG seed recorded for provenance uniformity.
+            manifest_id: Manifest identifier for provenance tracking.
+            new_record_id: Identifier assigned to the contaminated record.
+
+        Returns:
+            Contaminated :class:`SeriesRecord` with post-changepoint shift applied.
+
+        Raises:
+            ValueError: If input values are invalid/non-finite or ``position`` fails to
+                split the signal into two non-empty segments.
+        """
         x = np.asarray(record.values, dtype=float)
         shift = float(params["shift"])
         position = float(params.get("position", 0.5))

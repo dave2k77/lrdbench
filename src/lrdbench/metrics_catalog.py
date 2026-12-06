@@ -1,3 +1,5 @@
+"""Catalog of canonical benchmark metric definitions and manifest entry resolvers."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -343,6 +345,18 @@ def _default_nominal_levels(spec: MetricSpec) -> MetricSpec:
 
 
 def metric_specs_from_manifest_entries(entries: list[Any]) -> tuple[MetricSpec, ...]:
+    """Resolve raw manifest ``metrics`` entries into :class:`MetricSpec` objects.
+
+    Args:
+        entries: List of metric names or mappings with overrides such as ``levels``.
+
+    Returns:
+        Tuple of resolved :class:`MetricSpec` objects with default coverage levels filled.
+
+    Raises:
+        ValueError: If an entry names an unknown metric.
+        TypeError: If an entry is neither a string nor a dictionary.
+    """
     out: list[MetricSpec] = []
     for raw in entries:
         if isinstance(raw, str):
@@ -370,5 +384,12 @@ def metric_specs_from_manifest_entries(entries: list[Any]) -> tuple[MetricSpec, 
 
 
 def resolve_metric_specs(names: list[str]) -> tuple[MetricSpec, ...]:
-    """Backward-compatible resolver for string-only metric lists."""
+    """Backward-compatible resolver for string-only metric lists.
+
+    Args:
+        names: List of canonical metric names.
+
+    Returns:
+        Tuple of resolved :class:`MetricSpec` objects.
+    """
     return metric_specs_from_manifest_entries(list(names))

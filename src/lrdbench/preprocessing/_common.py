@@ -1,3 +1,5 @@
+"""Shared standardisation and provenance builder helpers for preprocessing operators."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -12,6 +14,15 @@ from lrdbench.schema import ProvenanceRecord, SeriesRecord, TransformationRecord
 
 
 def preprocessing_severity_label(op_name: str, op_params: Mapping[str, Any]) -> str:
+    """Compute a deterministic severity/label string for preprocessing annotations.
+
+    Args:
+        op_name: Preprocessing operator name.
+        op_params: Operator hyperparameter mapping.
+
+    Returns:
+        Stable severity identifier string.
+    """
     if op_params.get("severity") is not None:
         return str(op_params["severity"])
     if not op_params:
@@ -20,6 +31,15 @@ def preprocessing_severity_label(op_name: str, op_params: Mapping[str, Any]) -> 
 
 
 def standardize(x: np.ndarray, eps: float = 1e-12) -> np.ndarray:
+    """Centre ``x`` and divide by ``std(x) + eps``.
+
+    Args:
+        x: Numeric input array.
+        eps: Small denominator offset preventing division by zero.
+
+    Returns:
+        Standardised float array.
+    """
     arr = np.asarray(x, dtype=float)
     return (arr - float(np.mean(arr))) / (float(np.std(arr)) + eps)
 
@@ -38,6 +58,24 @@ def build_preprocessed_series(
     correction_target: str,
     seed: int | None = None,
 ) -> SeriesRecord:
+    """Wrap corrected array values into a provenance-linked :class:`SeriesRecord`.
+
+    Args:
+        record: Upstream raw/uncorrected :class:`SeriesRecord`.
+        new_record_id: Identifier assigned to the corrected record.
+        values: Preprocessed 1-D signal values.
+        manifest_id: Manifest identifier for provenance.
+        op_name: Preprocessing operator name.
+        op_family: Operator category.
+        op_kind: Operator kind (``'empirical'`` or ``'oracle'``).
+        op_params: Applied operator parameter mapping.
+        op_version: Operator implementation version string.
+        correction_target: Aspect targeted by the correction (e.g. ``'trend'``, ``'gain'``).
+        seed: Optional RNG seed recorded in provenance.
+
+    Returns:
+        Updated :class:`SeriesRecord` marked ``preprocessing_role='corrected'``.
+    """
     severity = preprocessing_severity_label(op_name, op_params)
     trans = TransformationRecord(
         name=op_name,

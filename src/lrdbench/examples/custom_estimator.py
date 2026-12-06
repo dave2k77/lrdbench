@@ -1,3 +1,5 @@
+"""Worked example demonstrating an external third-party estimator plugin."""
+
 from __future__ import annotations
 
 import time
@@ -14,13 +16,27 @@ class VarianceRatioEstimator(BaseEstimator):
     VERSION = "1.0.2"
 
     def __init__(self, spec: EstimatorSpec) -> None:
+        """Initialise the example variance-ratio estimator with its manifest spec.
+
+        Args:
+            spec: Estimator specification carrying name and parameter schema.
+        """
         self._spec = spec
 
     @property
     def spec(self) -> EstimatorSpec:
+        """Return the bound :class:`EstimatorSpec`."""
         return self._spec
 
     def fit(self, record: SeriesRecord) -> EstimateResult:
+        """Fit the toy variance-ratio heuristic to a single series record.
+
+        Args:
+            record: Input time-series record.
+
+        Returns:
+            Populated :class:`EstimateResult`.
+        """
         t0 = time.perf_counter()
         try:
             x = np.asarray(record.values, dtype=float)
@@ -79,4 +95,12 @@ class VarianceRatioEstimator(BaseEstimator):
 
 
 def build_variance_ratio_estimator(spec: EstimatorSpec) -> VarianceRatioEstimator:
+    """Construct a :class:`VarianceRatioEstimator` plugin instance from ``spec``.
+
+    Args:
+        spec: Estimator specification resolved from a benchmark manifest.
+
+    Returns:
+        Instantiated :class:`VarianceRatioEstimator`.
+    """
     return VarianceRatioEstimator(spec)

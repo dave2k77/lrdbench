@@ -108,7 +108,41 @@ def test_estimate_disk_cache_second_run(tmp_path: Path, monkeypatch: pytest.Monk
         },
     }
     run_manifest_mapping(data, base_dir=tmp_path)
-    files_after_first = list(cache_dir.glob("*.pkl"))
+    files_after_first = list(cache_dir.glob("*.json"))
     assert len(files_after_first) >= 1
+    assert not list(cache_dir.glob("*.pkl"))
     out2 = run_manifest_mapping(data, base_dir=tmp_path)
     assert out2.estimates[0].point is not None
+
+
+@pytest.mark.integration
+def test_process_executor_matches_thread_executor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    base = {
+        "manifest_id": "p5_proc",
+        "name": "p5_proc",
+        "mode": "ground_truth",
+        "source": {
+            "type": "generator_grid",
+            "generators": [
+                {"family": "fGn", "params": {"H": [0.4, 0.7], "n": [96]}, "replicates": 1},
+            ],
+        },
+        "estimators": [
+            {"name": "RS", "family": "temporal", "target_estimand": "hurst_scaling_proxy", "params": {"n_bootstrap": 0}},
+            {"name": "DFA", "family": "temporal", "target_estimand": "hurst_scaling_proxy", "params": {"n_bootstrap": 0}},
+        ],
+        "metrics": ["mae", "runtime"],
+        "seeds": {"global_seed": 42},
+    }
+    thread_spec = dict(base)
+    thread_spec["execution"] = {"max_workers": 2, "executor": "thread"}
+    proc_spec = dict(base)
+    proc_spec["execution"] = {"max_workers": 2, "executor": "process"}
+    out_t = run_manifest_mapping(thread_spec, base_dir=tmp_path)
+    out_p = run_manifest_mapping(proc_spec, base_dir=tmp_path)
+    assert len(out_t.estimates) == len(out_p.estimates) == 4
+    for a, b in zip(out_t.estimates, out_p.estimates, strict=True):
+        assert a.record_id == b.record_id
+        assert a.estimator_name == b.estimator_name
+        assert a.point == b.point
