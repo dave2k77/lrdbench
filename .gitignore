@@ -53,5 +53,3 @@ paper_ids.txt
 paper_neural_classical_benchmark/
 .agent/
 .agents/
-.claude/
-CLAUDE.md
